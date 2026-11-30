@@ -1,3 +1,4 @@
+/* LUNY 標籤貼紙預覽：按鈕選取樣式與圖案縮放滑桿。 */
 /* LUNY v16.8.6: use dominant original-edge color, including white/light colors. */
 /* LUNY preview 20260917-v1: opaque-white coverage, explicit edge choices, bounded display. */
 
@@ -2273,6 +2274,9 @@ let __lunyPointerInteractive=false;
 let __lunyUiInputActive=false;
 let __lunyUiInputTimer=0;
 let __lunyUiInputEventActive=false;
+let lunyPhotoZoomControls;
+let lunyPhotoZoomImage;
+let lunyPhotoZoomBaseCm=0;
 function lunySyncInteractiveDraw(){
   __lunyInteractiveDraw=__lunyPointerInteractive||__lunyUiInputActive;
 }
@@ -2411,6 +2415,86 @@ function lunyUpdateWhiteEdgeBadge(){
     if(show)requestAnimationFrame(()=>lunyPositionWhiteEdgeBadge(badge));
   },90);
 }
+function lunyEnsurePhotoZoom(){
+  if(lunyPhotoZoomControls)return lunyPhotoZoomControls;
+  const root=document.createElement('div');
+  root.id='lunyPhotoZoom';
+  root.innerHTML=`<div class="luny-photo-zoom-title">
+    <label for="lunyPhotoZoomRange">圖案縮放</label>
+    <span id="lunyPhotoZoomValue" aria-hidden="true"></span>
+  </div><div class="luny-photo-zoom-controls">
+    <button type="button" aria-label="縮小圖案" data-zoom-step="-5">−</button>
+    <input id="lunyPhotoZoomRange" type="range" step="1">
+    <button type="button" aria-label="放大圖案" data-zoom-step="5">＋</button>
+  </div>`;
+  const style=document.createElement('style');
+  style.textContent=`
+    #lunyPhotoZoom{width:100%;max-width:638px;box-sizing:border-box;margin:8px auto;padding:8px 12px;border:1px solid #d7dce2;border-radius:10px;background:#fff;color:#1f2937}
+    #lunyPhotoZoom[hidden],html[data-luny-preview-tab="material"] #lunyPhotoZoom,html[data-luny-preview-tab="application"] #lunyPhotoZoom,.luny-ai-direct-flow #lunyPhotoZoom{display:none!important}
+    #lunyPhotoZoom .luny-photo-zoom-title,#lunyPhotoZoom .luny-photo-zoom-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #lunyPhotoZoom .luny-photo-zoom-title{font-size:13px;font-weight:700}
+    #lunyPhotoZoomValue{font-variant-numeric:tabular-nums}
+    #lunyPhotoZoomRange{flex:1;width:auto;min-width:0;max-width:none;min-height:40px;margin:0;padding:0;accent-color:#2563eb}
+    #lunyPhotoZoom button{display:grid;place-items:center;flex:0 0 40px;min-height:40px;padding:0;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#1f2937;font-size:18px;cursor:pointer}
+    #lunyPhotoZoom button:disabled{opacity:.45;cursor:default}
+    #lunyPhotoZoom :focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+  `;
+  document.head.appendChild(style);
+  const anchor=document.getElementById('lunyPreviewCanvasFrame')||cG;
+  anchor.insertAdjacentElement('beforebegin',root);
+  const range=root.querySelector('input');
+  const value=root.querySelector('#lunyPhotoZoomValue');
+  const buttons=Array.from(root.querySelectorAll('button'));
+
+  function setZoom(){
+    if(!img||shape.value==='custom'||root.hidden)return;
+    const next=lunyPhotoZoomBaseCm*CM2PX*range.valueAsNumber/100;
+    if(!Number.isFinite(next)||Math.abs(next-scale)<1e-8)return;
+    lunyBeginInteractiveDraw();
+    activeTarget='photo';
+    scale=next;
+    scheduleDrawPreview();
+    lunyEndInteractiveDraw(120);
+  }
+
+  range.addEventListener('input',setZoom);
+  range.addEventListener('change',()=>{if(__lunyPointerInteractive)lunyEndInteractiveDraw(0);});
+  buttons.forEach(button=>button.addEventListener('click',()=>{
+    range.valueAsNumber+=Number(button.dataset.zoomStep);
+    setZoom();
+  }));
+  lunyPhotoZoomControls={root,range,value,buttons};
+  return lunyPhotoZoomControls;
+}
+
+function lunyUpdatePhotoZoom(result){
+  const visible=!!img&&shape.value!=='custom'&&!result.aiWorkflow&&mainUploadReadyVersion>0&&mainUploadReadyVersion===mainUploadVersion;
+  if(!visible){
+    if(lunyPhotoZoomControls)lunyPhotoZoomControls.root.hidden=true;
+    return;
+  }
+  const {root,range,value,buttons}=lunyEnsurePhotoZoom();
+  if(lunyPhotoZoomImage!==img){
+    lunyPhotoZoomImage=img;
+    lunyPhotoZoomBaseCm=scale/CM2PX;
+  }
+  const base=lunyPhotoZoomBaseCm*CM2PX;
+  const percent=Math.max(1,Math.round(100*scale/base));
+  const min=Math.min(percent,Math.max(25,Math.ceil(100*MIN_MAIN/base)));
+  const max=Math.max(percent,Math.min(250,Math.floor(100*MAX_MAIN/base)));
+  if(range.min!==String(min))range.min=String(min);
+  if(range.max!==String(max))range.max=String(max);
+  if(range.valueAsNumber!==percent)range.valueAsNumber=percent;
+  const label=percent+'%';
+  if(value.textContent!==label){
+    value.textContent=label;
+    range.setAttribute('aria-valuetext',label);
+  }
+  buttons[0].disabled=percent<=min;
+  buttons[1].disabled=percent>=max;
+  root.hidden=false;
+}
+
 function drawPreview(){
   if(__lunyUiInputEventActive){
     scheduleUiInputPreviewDraw();
@@ -3220,7 +3304,10 @@ function lunySetEdgeOption(value){
   return true;
 }
 
+let lunySelectedPreflightLabel='';
 function lunyResetArtworkDecisionState(){
+  lunySelectedPreflightLabel='';
+  document.querySelector('#lunyPreflightPanel [data-luny-preflight-action][aria-pressed="true"]')?.setAttribute('aria-pressed','false');
   lunyCancelConfirmedAutoAdd();
   __lunyConfirmedAutoAddAttempt='';
   __lunyPreflightWarningAccepted=false;
@@ -3341,8 +3428,8 @@ function lunyEnsurePreflightPanel(){
   return panel;
 }
 
-function lunyPreflightButton(label,action,primary){
-  return `<button type="button" data-luny-preflight-action="${action}" style="min-height:38px;padding:8px 11px;border-radius:6px;border:1px solid ${primary?'#111827':'#cbd5e1'};background:${primary?'#111827':'#ffffff'};color:${primary?'#ffffff':'#111827'};font-weight:700;cursor:pointer;">${label}</button>`;
+function lunyPreflightButton(label,action){
+  return `<button type="button" data-luny-preflight-action="${action}" aria-pressed="${label===lunySelectedPreflightLabel}">${label}</button>`;
 }
 
 var __lunyPreflightDetailsOpenKey='';
@@ -3352,7 +3439,10 @@ function lunyEnsurePreflightStyles(){
   if(document.getElementById('lunyPreflightTrafficLightStyles'))return;
   const style=document.createElement('style');
   style.id='lunyPreflightTrafficLightStyles';
-  style.textContent='#lunyPreflightPanel .luny-preflight-manual-copy{color:inherit;font-weight:900}#lunyPreflightPanel button:focus-visible,#lunyPreflightPanel input:focus-visible{outline:3px solid rgba(37,99,235,.28);outline-offset:2px}';
+  style.textContent=
+    '#lunyPreflightPanel [data-luny-preflight-action]{min-height:38px;padding:8px 11px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#111827;font-weight:700;cursor:pointer}'+
+    '#lunyPreflightPanel [data-luny-preflight-action][aria-pressed="true"]{border-color:#111827;background:#111827;color:#fff}'+
+    '#lunyPreflightPanel .luny-preflight-manual-copy{color:inherit;font-weight:900}#lunyPreflightPanel button:focus-visible,#lunyPreflightPanel input:focus-visible{outline:3px solid rgba(37,99,235,.28);outline-offset:2px}';
   document.head.appendChild(style);
 }
 
@@ -3467,6 +3557,7 @@ window.LUNY_smartFillPhotoToBleed=lunySmartFillPhotoToBleed;
 
 
 function lunyRenderPreflight(result){
+  lunyUpdatePhotoZoom(result);
   const panel=lunyEnsurePreflightPanel();
   if(result.aiWorkflow){panel.dataset.preflightStatus=result.status;panel.__lunyRenderKey='';return;}
   // Keep the same DOM while dragging/zooming; CHECKING still blocks saving.
@@ -3520,16 +3611,16 @@ function lunyRenderPreflight(result){
     : '';
   const actions=[];
   const hasArtwork=!!(img||iconImg||textStr);
-  if(result.autoFix==='MOVE_IMPORTANT_CONTENT')actions.push(lunyPreflightButton('移回安全區','safe',true));
-  if(result.level==='yellow')actions.push(lunyPreflightButton('縮小圖片','shrink',true));
+  if(result.autoFix==='MOVE_IMPORTANT_CONTENT')actions.push(lunyPreflightButton('移回安全區','safe'));
+  if(result.level==='yellow')actions.push(lunyPreflightButton('縮小圖片','shrink'));
   if(hasArtwork&&String(result.uiStatusLabel||'')!=='解析度不足'){
-    actions.push(lunyPreflightButton('我的圖片是白底','white',false));
-    actions.push(lunyPreflightButton('邊緣留白','white',false));
-    actions.push(lunyPreflightButton('用背景色補滿','color',false));
-    actions.push(lunyPreflightButton('放大圖片填滿','fit',false));
+    actions.push(lunyPreflightButton('我的圖片是白底','white'));
+    actions.push(lunyPreflightButton('邊緣留白','white'));
+    actions.push(lunyPreflightButton('用背景色補滿','color'));
+    actions.push(lunyPreflightButton('放大圖片填滿','fit'));
   }
-  actions.push(lunyPreflightButton('上傳新圖','upload',false));
-  actions.push(lunyPreflightButton('上一步','edge-reset',false));
+  actions.push(lunyPreflightButton('上傳新圖','upload'));
+  actions.push(lunyPreflightButton('上一步','edge-reset'));
   const clarityConfirmationHtml=result.requiresClarityConfirmation
     ?`<label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-weight:900;"><input id="lunyPreflightAcceptWarning" type="checkbox" ${result.clarityAccepted?'checked':''} style="margin-top:4px;"><span class="luny-preflight-manual-copy">我已確認圖片印刷內容，同意依目前檔案印製${lunyHasCutRisk(result)?'；確認風險區內容可被裁切。':'。'}</span></label>`
     :'';
@@ -3550,8 +3641,11 @@ function lunyRenderPreflight(result){
     __lunyPreflightDetailsOpenKey=detailsOpen?'':String(current.stateKey||current.status||'');
     lunyRenderPreflight(current);
   });
-  panel.querySelectorAll('[data-luny-preflight-action]').forEach(button=>{
+  const actionButtons=panel.querySelectorAll('[data-luny-preflight-action]');
+  actionButtons.forEach(button=>{
     button.addEventListener('click',function(){
+      lunySelectedPreflightLabel=button.textContent;
+      actionButtons.forEach(candidate=>candidate.setAttribute('aria-pressed',String(candidate===button)));
       const action=button.dataset.lunyPreflightAction;
       if(action==='fit')lunySmartFillPhotoToBleed();
       if(action==='shrink')lunyShrinkPhotoIntoSafeArea();
