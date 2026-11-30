@@ -2277,6 +2277,8 @@ let __lunyUiInputEventActive=false;
 let lunyPhotoZoomControls;
 let lunyPhotoZoomImage;
 let lunyPhotoZoomBaseCm=0;
+// The initial preview renders before the preflight action handlers are bound.
+let lunySelectedPreflightLabel='';
 function lunySyncInteractiveDraw(){
   __lunyInteractiveDraw=__lunyPointerInteractive||__lunyUiInputActive;
 }
@@ -3304,7 +3306,6 @@ function lunySetEdgeOption(value){
   return true;
 }
 
-let lunySelectedPreflightLabel='';
 function lunyResetArtworkDecisionState(){
   lunySelectedPreflightLabel='';
   document.querySelector('#lunyPreflightPanel [data-luny-preflight-action][aria-pressed="true"]')?.setAttribute('aria-pressed','false');
