@@ -1,4 +1,4 @@
-/* LUNY fullcut alignment 20261105 v1. Derived from the deployed label modules; fullcut prices and product identity retained. */
+/* LUNY 全斷貼紙報價與尺寸規則。2026-11-30 更新 200 張報價階梯。 */
 (function () {
   "use strict";
 
@@ -252,22 +252,72 @@
     return shape === 'custom' ? (Number(quantity) >= 500 ? 800 : 200) : 0;
   }
 
-  // Preserve the existing prices wherever possible. Work backwards from 500
-  // so each smaller tier's unit price is at least the next tier's unit price.
-  // Round adjustments UP to ten dollars, never reduce outsourced prices.
-  function getQuantityTotals(material, laminate, width, height, shape, legacyPrices) {
+  function roundUpToTen(price) {
+    return Math.ceil((price - 1e-8) / 10) * 10;
+  }
+
+  function estimateMarketPriceFor200(material, laminate, area) {
+    const rates = BULK_RATES[material]?.[laminate];
+    if (!rates) return 0;
+
+    // 以 500、1,000 張基礎價的數量價差回推 200 張參考價。
+    const estimateAtSide = (side) => {
+      const [price500, price1000] = rates[side];
+      return price500 - (price1000 - price500) * (500 - 200) / (1000 - 500);
+    };
+    const areaSide = Math.max(3, Math.min(20, Math.sqrt(area)));
+    const lowerSide = Math.floor(areaSide);
+    const upperSide = Math.min(20, lowerSide + 1);
+    const lowerPrice = estimateAtSide(lowerSide);
+    const upperPrice = estimateAtSide(upperSide);
+    const areaFraction = upperSide === lowerSide ? 0
+      : (areaSide ** 2 - lowerSide ** 2) / (upperSide ** 2 - lowerSide ** 2);
+    const marketPrice = lowerPrice + (upperPrice - lowerPrice) * areaFraction;
+
+    // 以 5% 換算未稅參考價，超過 20 × 20 cm 時與大量級距採同一面積倍率。
+    return roundUpToTen(marketPrice * 1.05 * Math.max(1, area / 400));
+  }
+
+  function calculate200Total(material, laminate, width, height, shape, totals, row, materialTable) {
+    const area = width * height;
+    const standardPrice = estimateMarketPriceFor200(material, laminate, area);
+    const shapeFee = getCustomShapeFee(shape, 200);
+
+    // 用更大尺寸對應的低模數價作上限，避免舊表模數 15 → 12 放大反降價。
+    const legacyCeiling = materialTable
+      .filter((entry) => entry.module <= row.module)
+      .reduce((ceiling, entry) => Math.min(ceiling, entry.price[200]), row.price[200]);
+    const targetIncrease = area >= 100 ? 80 : 60;
+    const target = Math.max(
+      totals[100] + targetIncrease,
+      Math.min(legacyCeiling, standardPrice) + shapeFee
+    );
+
+    // 通常為 500 張保留至少 50 元價差，兩端很接近時按可用價差縮小。
+    const gap = Math.max(10, Math.min(50, Math.floor((totals[500] - totals[100]) / 20) * 10));
+    const upper = Math.min(totals[500] - gap, totals[100] * 2);
+    const lower = Math.max(totals[100] + 10, roundUpToTen(totals[500] * 200 / 500));
+    return Math.max(lower, Math.min(upper, target));
+  }
+
+  function getQuantityTotals(material, laminate, width, height, shape, row, materialTable) {
     const totals = {};
     for (const q of [500, 1000, 2000]) {
       const bulk = getFullcutBulkQuote(material, laminate, width, height, q);
       totals[q] = bulk ? bulk.basePrice + getCustomShapeFee(shape, q) : 0;
     }
+
+    // 先保留現行 20、50、100 張報價，再用兩端價差與平均單價約束 200 張。
     let nextQuantity = 500;
     for (const q of [200, 100, 50, 20]) {
-      const base = Number(legacyPrices[q] || 0);
+      const base = Number(row.price[q] || 0);
       const original = base > 0 ? base + getCustomShapeFee(shape, q) : 0;
-      const minimum = Math.ceil((totals[nextQuantity] * q / nextQuantity - 1e-8) / 10) * 10;
+      const minimum = roundUpToTen(totals[nextQuantity] * q / nextQuantity);
       totals[q] = original > 0 ? Math.max(original, minimum) : 0;
       nextQuantity = q;
+    }
+    if (totals[100] > 0 && totals[500] > 0) {
+      totals[200] = calculate200Total(material, laminate, width, height, shape, totals, row, materialTable);
     }
     return totals;
   }
@@ -347,7 +397,7 @@
     }
 
     const bulkQuote=finalQuantity>=500?getFullcutBulkQuote(material,laminate,widthCm,heightCm,finalQuantity):null;
-    const quantityTotals = getQuantityTotals(material, laminate, widthCm, heightCm, shapeValue, closest.price);
+    const quantityTotals = getQuantityTotals(material, laminate, widthCm, heightCm, shapeValue, closest, materialTable);
     let total = quantityTotals[finalQuantity] || 0;
     const originalSmallTotal = Number(closest.price[finalQuantity] || 0) + getCustomShapeFee(shapeValue, finalQuantity);
     const smallRunAdjustment = finalQuantity < 500 ? Math.max(0, total - originalSmallTotal) : 0;
@@ -449,7 +499,8 @@
       estimatedModule,
       mappedModule,
       moduleData: closest,
-      pricingMode: bulkQuote?.mode || (smallRunAdjustment > 0 ? "small-run-adjusted" : "legacy-module"),
+      pricingMode: bulkQuote?.mode || (finalQuantity === 200 && quantityTotals[500] > 0
+        ? "size-based-200" : (smallRunAdjustment > 0 ? "small-run-adjusted" : "legacy-module")),
       pricingArea: bulkQuote?.area || null,
       customShapeFee: getCustomShapeFee(shapeValue, finalQuantity),
       smallRunAdjustment,
@@ -560,4 +611,3 @@
 
   document.addEventListener("DOMContentLoaded", initPriceEngine);
 })();
-
