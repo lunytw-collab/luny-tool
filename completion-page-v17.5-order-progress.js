@@ -3091,7 +3091,7 @@ Amount/time/group guessing is forbidden.
       const value = row.querySelector(".td");
       if (!label || !value || clean(label.textContent) !== "訂單狀態") return;
       const status = clean(value.textContent).replace(/\s+/g, "");
-      stages.push(status === "已完成" ? 2 : (status === "已確認" || status === "處理中") ? 1 : status === "確認中" ? -2 : status === "等待確認" ? -3 : -1);
+      stages.push(status === "已完成" ? 2 : (status === "已確認" || status === "處理中" || status === "其他") ? 1 : status === "確認中" ? -2 : status === "等待確認" ? -3 : -1);
     });
     return stages.length && stages.every(function(stage){return stage === stages[0];}) ? stages[0] : -1;
   }
