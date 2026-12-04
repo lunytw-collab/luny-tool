@@ -90,18 +90,202 @@ function lunyAIWorkflowResult(){
     if(state.artworkSignature!==signature)reason='規格或加工已變更，請重新提供對應的 AI 完稿檔連結';
     else if(serial&&!byId('lunySerialRiskAccept')?.checked)reason='請先勾選流水號製程風險確認';
   }
-  if(!imageReady&&!reason)reason='請先上傳 JPG／PNG 預覽圖';
+  if(!imageReady&&!reason)reason='請先上傳 JPG、PNG 或單頁 PDF 預覽素材';
   return {version:'ai-preview-direct-20261105-v1',aiWorkflow:true,imageReady,
     status:!imageReady?'NO_IMAGE':reason?'AI_ARTWORK_REQUIRED':'PENDING_PRODUCTION_ARTWORK_REVIEW',
     level:reason?'yellow':'green',title:reason||'預覽圖已上傳，可加入結帳清單',
     uiStatusLabel:reason?'尚未完成':'可加入清單',canProceed:!reason,
     productionDisposition:'PENDING_PRODUCTION_ARTWORK_REVIEW',
     stateKey:'ai-preview|'+mainUploadVersion+'|'+url+'|'+(state?.artworkSignature||'')+'|'+reason,
-    issues:reason?[reason]:[],recommendations:['JPG／PNG 僅供訂單辨識；正式製作以經確認的 AI 完稿檔為準。'],
+    issues:reason?[reason]:[],recommendations:['上傳的預覽素材供訂單確認，正式製作以經確認的 AI 完稿檔為準。'],
     checkedAt:new Date().toISOString(),resolution:{level:'not_applicable',purpose:'order_preview_only'},
     cutRiskDetected:false,filePrepEligible:false,filePrep:{selected:false,fee:0,status:'not_selected',scope:[]}};
 }
 window.LUNY_getAiPreviewState=lunyAIWorkflowResult;
+// Only the label-stickers page accepts PDFs, even where this script is reused.
+const lunyLabelPdfPage=location.pathname.replace(/\/+$/,'')==='/label-stickers';
+const LUNY_PDFJS_BASE='https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/';
+const LUNY_PDF_MAX_BYTES=25*1024*1024;
+const LUNY_PDF_MAX_PIXELS=16000000;
+let lunyPdfModulePromise=null;
+let lunyLabelPdf=null;
+
+function lunyIsLabelPdf(file){
+  return lunyLabelPdfPage&&!!file&&
+    (file.type==='application/pdf'||/\.pdf$/i.test(file.name||''));
+}
+
+function lunyPdfDeadline(promise){
+  let timer;
+  const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error('PDF_TIMEOUT')),30000);
+  });
+  return Promise.race([promise,deadline]).finally(()=>clearTimeout(timer));
+}
+
+function lunyLoadPdfModule(){
+  if(!lunyPdfModulePromise){
+    lunyPdfModulePromise=lunyPdfDeadline(import(LUNY_PDFJS_BASE+'legacy/build/pdf.min.mjs'))
+      .then(pdfjs=>{
+        pdfjs.GlobalWorkerOptions.workerSrc=LUNY_PDFJS_BASE+'legacy/build/pdf.worker.min.mjs';
+        return pdfjs;
+      }).catch(error=>{
+        lunyPdfModulePromise=null;
+        if(error.message==='PDF_TIMEOUT')throw error;
+        throw new Error('PDF_MODULE_UNAVAILABLE',{cause:error});
+      });
+  }
+  return lunyPdfModulePromise;
+}
+
+function lunyReleasePdfCanvas(canvas){
+  if(canvas){canvas.width=1;canvas.height=1;}
+}
+
+function lunyResetLabelPdf(){
+  const previous=lunyLabelPdf;
+  if(!previous)return;
+  lunyLabelPdf=null;
+  if(previous.preview&&img===previous.preview){
+    img=null;
+    imgFull=null;
+  }
+  lunyReleasePdfCanvas(previous.preview);
+  if(previous.loadingTask)previous.loadingTask.destroy().catch(()=>{});
+}
+
+function lunyAssertCurrentPdf(pdf){
+  if(lunyLabelPdf!==pdf||mainUploadVersion!==pdf.ticket||imgInput.files?.[0]!==pdf.file){
+    throw new Error('PDF_SELECTION_CHANGED');
+  }
+}
+
+async function lunyRenderPdfPage(pdf,targetScale,maxSide,maxPixels){
+  lunyAssertCurrentPdf(pdf);
+  const {width,height}=pdf.page.getViewport({scale:1});
+  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0){
+    throw new Error('PDF_INVALID_PAGE_SIZE');
+  }
+  const renderScale=Math.min(targetScale,maxSide/Math.max(width,height),Math.sqrt(maxPixels/(width*height)));
+  const viewport=pdf.page.getViewport({scale:renderScale});
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.floor(viewport.width));
+  canvas.height=Math.max(1,Math.floor(viewport.height));
+  let task;
+  try{
+    const context=canvas.getContext('2d',{alpha:true});
+    if(!context)throw new Error('PDF_CANVAS_UNAVAILABLE');
+    task=pdf.page.render({
+      canvas,viewport,
+      transform:[canvas.width/viewport.width,0,0,canvas.height/viewport.height,0,0],
+      background:'rgba(0,0,0,0)',
+      annotationMode:pdf.pdfjs.AnnotationMode.DISABLE,
+      intent:'print'
+    });
+    await lunyPdfDeadline(task.promise);
+    lunyAssertCurrentPdf(pdf);
+    return canvas;
+  }catch(error){
+    task?.cancel();
+    lunyReleasePdfCanvas(canvas);
+    throw error;
+  }
+}
+
+async function lunyOpenLabelPdf(pdf){
+  const file=pdf.file;
+  if(!file.size)throw new Error('PDF_EMPTY');
+  if(file.size>LUNY_PDF_MAX_BYTES)throw new Error('PDF_FILE_TOO_LARGE');
+  const [pdfjs,buffer]=await Promise.all([lunyLoadPdfModule(),lunyPdfDeadline(lunyReadBlobArrayBuffer(file))]);
+  lunyAssertCurrentPdf(pdf);
+  pdf.pdfjs=pdfjs;
+  const input=new Uint8Array(buffer);
+  const signature='%PDF-';
+  if(!new TextDecoder().decode(input.subarray(0,1024)).includes(signature))throw new Error('PDF_INVALID_FORMAT');
+  pdf.loadingTask=pdfjs.getDocument({
+    data:input,stopAtErrors:true,enableXfa:false,
+    cMapUrl:LUNY_PDFJS_BASE+'cmaps/',
+    standardFontDataUrl:LUNY_PDFJS_BASE+'standard_fonts/',
+    iccUrl:LUNY_PDFJS_BASE+'iccs/',
+    wasmUrl:LUNY_PDFJS_BASE+'wasm/',
+    canvasMaxAreaInBytes:LUNY_PDF_MAX_PIXELS*4
+  });
+  const document=await lunyPdfDeadline(pdf.loadingTask.promise);
+  lunyAssertCurrentPdf(pdf);
+  if(document.numPages!==1)throw new Error('PDF_MULTIPLE_PAGES');
+  pdf.page=await lunyPdfDeadline(document.getPage(1));
+  return lunyRenderPdfPage(pdf,Infinity,LUNY_PREVIEW_MAX_SIDE_PX,LUNY_PREVIEW_MAX_TOTAL_PIXELS);
+}
+
+function lunyPdfUploadError(error){
+  if(error?.name==='PasswordException')return '請先解除 PDF 的密碼保護，再重新上傳。';
+  const messages={
+    PDF_EMPTY:'PDF 檔案沒有內容，請重新選擇。',
+    PDF_FILE_TOO_LARGE:'PDF 超過 25 MB，請縮小檔案後再試。',
+    PDF_MULTIPLE_PAGES:'每款請上傳一份單頁 PDF。請將要印的頁面另存後再上傳。',
+    PDF_MODULE_UNAVAILABLE:'PDF 預覽工具目前無法載入。請重新整理後再試，或上傳 JPG／PNG。',
+    PDF_TIMEOUT:'PDF 處理逾時。請將檔案簡化後再試，或上傳 JPG／PNG。'
+  };
+  return messages[error?.message]||'無法讀取這份 PDF，請重新匯出單頁 PDF 或 JPG／PNG。';
+}
+
+async function lunyRenderLabelPdfForOutput(pdf){
+  const size=lunyGetEffectiveSizeCm();
+  const spec=shape.value==='custom'?lunyResolveCustomPrintSpec(size.widthCm,size.heightCm)
+    :lunyResolveExportSpec(size.widthCm,size.heightCm,true);
+  const {width,height}=pdf.page.getViewport({scale:1});
+  const editorToPrint=spec.actualPpi/2.54/CM2PX;
+  const targetScale=Math.max(img.width/width,img.height/height)*scale*editorToPrint;
+  return lunyRenderPdfPage(pdf,targetScale,LUNY_EXPORT_MAX_SIDE_PX,LUNY_PDF_MAX_PIXELS);
+}
+
+async function lunyBuildPdfSourceAsset(file,maxSide,maxPixels){
+  const pdf=lunyLabelPdf;
+  if(pdf?.file!==file||!pdf.page||mainUploadReadyVersion!==pdf.ticket){
+    throw new Error('PDF 預覽尚未完成，請重新上傳後再加入清單。');
+  }
+  // Preserve the whole page for the source asset, independent of editor crop and position.
+  const canvas=await lunyRenderPdfPage(pdf,500/72,maxSide,maxPixels);
+  try{
+    const blob=await lunyCanvasToPngBlob(canvas,'客戶原圖');
+    lunyAssertCurrentPdf(pdf);
+    return {
+      blob,contentType:'image/png',originalFilename:file.name,
+      originalContentType:'application/pdf',originalSizeBytes:file.size,
+      sourceWidth:canvas.width,sourceHeight:canvas.height,
+      outputWidth:canvas.width,outputHeight:canvas.height,compressed:false
+    };
+  }finally{
+    lunyReleasePdfCanvas(canvas);
+  }
+}
+
+function lunyEnableLabelPdfInput(){
+  if(!window.LUNY_labelPdfSaveSupported||typeof window.LUNY_RESOLUTION_CHECKER?.clearForPdf!=='function')return;
+  const formats=new Set((imgInput.accept||'image/*').split(',').map(format=>format.trim()));
+  formats.add('application/pdf');
+  formats.add('.pdf');
+  imgInput.accept=Array.from(formats).join(',');
+  const uploadCard=document.querySelector('.luny-main-upload-card');
+  const uploadButton=document.getElementById('lunyCroQuoteUpload20260922b');
+  if((uploadButton||uploadCard)&&!document.getElementById('lunyLabelPdfHint')){
+    const hint=document.createElement('p');
+    hint.id='lunyLabelPdfHint';
+    hint.textContent='可上傳 JPG、PNG 或單頁 PDF。PDF 每款限 1 頁、25 MB，請移除裁切標記並確認文字清楚。';
+    if(uploadButton)uploadButton.after(hint);
+    else uploadCard.appendChild(hint);
+  }
+  const aiHelp=document.getElementById('lunyAiPreviewNextHelp');
+  if(aiHelp)aiHelp.textContent=aiHelp.textContent.replace('匯出的 JPG／PNG；','匯出的 JPG、PNG 或單頁 PDF；');
+}
+
+if(lunyLabelPdfPage){
+  window.LUNY_labelPdf={isFile:lunyIsLabelPdf,buildSourceAsset:lunyBuildPdfSourceAsset,reset:lunyResetLabelPdf};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',lunyEnableLabelPdfInput,{once:true});
+  else lunyEnableLabelPdfInput();
+  if(document.readyState!=='complete')window.addEventListener('load',lunyEnableLabelPdfInput,{once:true});
+}
+
 
 function lunyGetTargetExportPpi(widthCm,heightCm){
   const longSide=Math.max(Number(widthCm)||0,Number(heightCm)||0);
@@ -1986,7 +2170,7 @@ function lunyFillOutsideSafeArea(ctx,canvas,cm2px,color){
   ctx.fill('evenodd');
   ctx.restore();
 }
-function drawAll(ctx,canvas,cm2px,opts){const{includeGuides=true,includeSelection=false,showQRTestMark=false,showMinText=false,isPreview=false,autoBleedForPrint=false}=opts||{};const W=canvas.width,H=canvas.height;const b=BLEED_CM*cm2px,gap=GAP_CM*cm2px;const cx=W/2,cy=H/2;const cutW=W-2*b;const cutH=H-2*b;const safeW=Math.max(1,cutW-2*gap);const safeH=Math.max(1,cutH-2*gap);const rCut=Math.min(cutW,cutH)/2;ctx.clearRect(0,0,W,H);ctx.fillStyle=bg.value;ctx.fillRect(0,0,W,H);if(backgroundColor){ctx.save();ctx.fillStyle=backgroundColor;ctx.beginPath();addMirrorBleedShapePath(ctx,shape.value,cx,cy,cutW+2*b,cutH+2*b,cm2px);ctx.fill();ctx.restore();}const k=cm2px/CM2PX;if(img){const source=(opts&&opts.useFullImage&&imgFull)?imgFull:img;const dw=img.width*scale*k,dh=img.height*scale*k;ctx.save();ctx.translate(cx+offsetX*k,cy+offsetY*k);ctx.rotate(angle);ctx.drawImage(source,-dw/2,-dh/2,dw,dh);ctx.restore();}if(iconImg){const source=(opts&&opts.useFullImage&&iconFull)?iconFull:iconImg;const dw=iconImg.width*iconScale*k,dh=iconImg.height*iconScale*k;ctx.save();ctx.translate(cx+iconOffsetX*k,cy+iconOffsetY*k);ctx.rotate(iconAngle);ctx.drawImage(source,-dw/2,-dh/2,dw,dh);ctx.restore();}if(textStr){ctx.save();ctx.translate(cx+textOffsetX*k,cy+textOffsetY*k);ctx.rotate(textAngle);const fontPx=textSizeCM*cm2px*textScale;ctx.font=`${fontPx}px "Noto Sans TC", sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=textFill;ctx.fillText(textStr,0,0);ctx.restore();}if(showQRTestMark){const markSize=1.5*cm2px;const margin=0.4*cm2px;const x=(W-markSize)/2,y=H-b-margin-markSize;ctx.save();ctx.fillStyle='#8C8C8C';ctx.fillRect(x,y,markSize,markSize);ctx.lineWidth=0.03*cm2px;ctx.strokeStyle='#FFFFFF';ctx.strokeRect(x,y,markSize,markSize);ctx.restore();}applyMirrorBleedFromCutLine(ctx,canvas,cm2px,autoBleedForPrint);applySelectedBackgroundColor(ctx,canvas,cm2px);applySelectedEdgeColor(ctx,canvas,cm2px);if(includeGuides){drawGuides(ctx,shape.value,cx,cy,{cutW,cutH,rCut,safeW,safeH},b,gap,cm2px);drawDimensions(ctx,W,H,b,cm2px);if(isPreview){drawSafeAreaWarning(ctx,W,H,b,cm2px);}}if(showMinText){drawMinReadableText(ctx,W,H,b,cm2px);}let handles=null;if(includeSelection){if(activeTarget==='photo'&&img){const w=img.width*scale,h=img.height*scale;handles=drawSelection(ctx,cx+offsetX,cy+offsetY,w,h,angle);}else if(activeTarget==='icon'&&iconImg){const w=iconImg.width*iconScale,h=iconImg.height*iconScale;handles=drawSelection(ctx,cx+iconOffsetX,cy+iconOffsetY,w,h,iconAngle);}else if(activeTarget==='text'&&textStr){const fontPx=textSizeCM*CM2PX*textScale;const m=measureTextBox(textStr,fontPx);handles=drawSelection(ctx,cx+textOffsetX,cy+textOffsetY,m.w,m.h,textAngle);}}return handles;}let handles=null;function isFullBleedColorApplyEnabled(){try{return !!(typeof window.__lunyFullBleedShouldApplyColor==='function'&&window.__lunyFullBleedShouldApplyColor());}catch(e){return false;}}function lunyEnsureGuideControls(){
+function drawAll(ctx,canvas,cm2px,opts){const{includeGuides=true,includeSelection=false,showQRTestMark=false,showMinText=false,isPreview=false,autoBleedForPrint=false}=opts||{};const W=canvas.width,H=canvas.height;const b=BLEED_CM*cm2px,gap=GAP_CM*cm2px;const cx=W/2,cy=H/2;const cutW=W-2*b;const cutH=H-2*b;const safeW=Math.max(1,cutW-2*gap);const safeH=Math.max(1,cutH-2*gap);const rCut=Math.min(cutW,cutH)/2;ctx.clearRect(0,0,W,H);ctx.fillStyle=bg.value;ctx.fillRect(0,0,W,H);if(backgroundColor){ctx.save();ctx.fillStyle=backgroundColor;ctx.beginPath();addMirrorBleedShapePath(ctx,shape.value,cx,cy,cutW+2*b,cutH+2*b,cm2px);ctx.fill();ctx.restore();}const k=cm2px/CM2PX;if(img){const source=opts&&opts.useFullImage?(opts.fullImage||imgFull||img):img;const dw=img.width*scale*k,dh=img.height*scale*k;ctx.save();ctx.translate(cx+offsetX*k,cy+offsetY*k);ctx.rotate(angle);ctx.drawImage(source,-dw/2,-dh/2,dw,dh);ctx.restore();}if(iconImg){const source=(opts&&opts.useFullImage&&iconFull)?iconFull:iconImg;const dw=iconImg.width*iconScale*k,dh=iconImg.height*iconScale*k;ctx.save();ctx.translate(cx+iconOffsetX*k,cy+iconOffsetY*k);ctx.rotate(iconAngle);ctx.drawImage(source,-dw/2,-dh/2,dw,dh);ctx.restore();}if(textStr){ctx.save();ctx.translate(cx+textOffsetX*k,cy+textOffsetY*k);ctx.rotate(textAngle);const fontPx=textSizeCM*cm2px*textScale;ctx.font=`${fontPx}px "Noto Sans TC", sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=textFill;ctx.fillText(textStr,0,0);ctx.restore();}if(showQRTestMark){const markSize=1.5*cm2px;const margin=0.4*cm2px;const x=(W-markSize)/2,y=H-b-margin-markSize;ctx.save();ctx.fillStyle='#8C8C8C';ctx.fillRect(x,y,markSize,markSize);ctx.lineWidth=0.03*cm2px;ctx.strokeStyle='#FFFFFF';ctx.strokeRect(x,y,markSize,markSize);ctx.restore();}applyMirrorBleedFromCutLine(ctx,canvas,cm2px,autoBleedForPrint);applySelectedBackgroundColor(ctx,canvas,cm2px);applySelectedEdgeColor(ctx,canvas,cm2px);if(includeGuides){drawGuides(ctx,shape.value,cx,cy,{cutW,cutH,rCut,safeW,safeH},b,gap,cm2px);drawDimensions(ctx,W,H,b,cm2px);if(isPreview){drawSafeAreaWarning(ctx,W,H,b,cm2px);}}if(showMinText){drawMinReadableText(ctx,W,H,b,cm2px);}let handles=null;if(includeSelection){if(activeTarget==='photo'&&img){const w=img.width*scale,h=img.height*scale;handles=drawSelection(ctx,cx+offsetX,cy+offsetY,w,h,angle);}else if(activeTarget==='icon'&&iconImg){const w=iconImg.width*iconScale,h=iconImg.height*iconScale;handles=drawSelection(ctx,cx+iconOffsetX,cy+iconOffsetY,w,h,iconAngle);}else if(activeTarget==='text'&&textStr){const fontPx=textSizeCM*CM2PX*textScale;const m=measureTextBox(textStr,fontPx);handles=drawSelection(ctx,cx+textOffsetX,cy+textOffsetY,m.w,m.h,textAngle);}}return handles;}let handles=null;function isFullBleedColorApplyEnabled(){try{return !!(typeof window.__lunyFullBleedShouldApplyColor==='function'&&window.__lunyFullBleedShouldApplyColor());}catch(e){return false;}}function lunyEnsureGuideControls(){
   let controls=document.getElementById('lunyPreviewGuideControls');
   if(controls)return controls;
   controls=document.createElement('div');
@@ -2607,7 +2791,7 @@ function drawCustomCutlineDetectionLine(ctx,baseW,baseH,cm2px,exportPpi,technica
   ctx.restore();
   return ok;
 }
-function renderPrintCanvas(){
+function renderPrintCanvas(fullImage){
   const size=lunyGetEffectiveSizeCm();
   const isCustom=shape.value==='custom';
   const spec=isCustom?lunyResolveCustomPrintSpec(size.widthCm,size.heightCm):lunyResolveExportSpec(size.widthCm,size.heightCm,true);
@@ -2620,7 +2804,7 @@ function renderPrintCanvas(){
   baseCanvas.width=basePxW;baseCanvas.height=basePxH;
   const bctx=baseCanvas.getContext('2d');
   bctx.imageSmoothingEnabled=true;bctx.imageSmoothingQuality='high';
-  drawAll(bctx,baseCanvas,exportCm2Px,{includeGuides:false,includeSelection:false,showQRTestMark:false,showMinText:false,isPreview:false,useFullImage:true,autoBleedForPrint:true});
+  drawAll(bctx,baseCanvas,exportCm2Px,{includeGuides:false,includeSelection:false,showQRTestMark:false,showMinText:false,isPreview:false,useFullImage:true,fullImage,autoBleedForPrint:true});
   const b=BLEED_CM*exportCm2Px,gap=GAP_CM*exportCm2Px;
   const cx=basePxW/2,cy=basePxH/2;
   const cutW=basePxW-2*b,cutH=basePxH-2*b;
@@ -2648,7 +2832,79 @@ function renderPrintCanvas(){
   baseCanvas.width=1;baseCanvas.height=1;
   return out;
 }
-function download(c,fn){const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=fn;a.click();}function shapeLabel(){const map={circle:'圓形',roundrect:'矩形',ellipse:'橢圓形',arch:'拱門型',custom:'客製化形狀'};return map[shape.value]||shape.value;}function baseFileName(){const size=lunyGetEffectiveSizeCm();const w=Number(size.widthCm||0).toFixed(2).replace(/0+$/,'').replace(/\.$/,'');const h=Number(size.heightCm||0).toFixed(2).replace(/0+$/,'').replace(/\.$/,'');return`Luny如你所願客製化貼紙_${shapeLabel()}_${w}x${h}cm`;}function bindName(input,meta){input.addEventListener('change',()=>{const f=input.files&&input.files[0];if(meta)meta.textContent=f?`${f.name}｜準備壓縮預覽圖…`:'尚未選擇檔案';});}bindName(imgInput,imgMeta);bindName(iconInput,iconMeta);imgInput.addEventListener('change',async e=>{const ticket=++mainUploadVersion;const f=e.target.files[0];if(!f)return;let uploadStage='decode';try{if(imgMeta)imgMeta.textContent=`${f.name}｜正在產生輕量預覽圖…`;const info=await makePreviewImageFromFile(f,UPLOAD_PREVIEW_MAX_PX);if(ticket!==mainUploadVersion)return;uploadStage='render';img=info.preview;imgFull=info.full;setUploadMeta(imgMeta,f,info,false);const W=cG.width,H=cG.height;if(shape.value==='custom'){lunyCustomInvalidateCutline();lunyCustomFitMainImage();lunyCustomGenerateAndLockCutline(true);activeTarget=null;}else{let targetH=H;if(shape.value==='circle'){targetH=Math.min(W,H);}scale=targetH/img.height;offsetX=0;offsetY=0;angle=0;lunyCustomInvalidateCutline();}activeTarget='photo';mainUploadReadyVersion=ticket;drawPreview();}catch(err){if(ticket!==mainUploadVersion)return;mainUploadReadyVersion=0;console.error('[LUNY] 圖片處理失敗',uploadStage,err);const message=uploadStage==='render'?'圖片已讀取，但成品預覽產生失敗。請重新整理後再試，或聯繫客服。':err&&err.message==='EMPTY_IMAGE_FILE'?'圖片檔案沒有內容，請重新選擇。':'無法讀取這張圖片，請重新匯出為PNG或JPG後再試。';if(imgMeta)imgMeta.textContent='圖片載入失敗｜'+message;window.dispatchEvent(new CustomEvent('luny:image-load-error',{detail:{stage:uploadStage,code:err&&err.message}}));alert(message);}});iconInput.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(iconMeta)iconMeta.textContent=`${f.name}｜正在產生輕量預覽圖…`;const info=await makePreviewImageFromFile(f,UPLOAD_ICON_PREVIEW_MAX_PX);iconImg=info.preview;iconFull=info.full;setUploadMeta(iconMeta,f,info,true);const targetPx=2*CM2PX;iconScale=Math.min(targetPx/iconImg.width,targetPx/iconImg.height);iconOffsetX=0;iconOffsetY=0;iconAngle=0;if(shape.value==='custom'){activeTarget=null;lunyCustomScheduleRegenerate();}else{activeTarget='icon';drawPreview();}}catch(err){console.error('[LUNY] QRcode 壓縮載入失敗：',err);if(iconMeta)iconMeta.textContent='QRcode 載入失敗，請換一張圖或降低原始檔大小';alert('QRcode 載入失敗，請換一張圖或降低原始檔大小。');}});function pickTargetAtPoint(px,py){const W=cG.width,H=cG.height,cx=W/2,cy=H/2;function getRectAndHandle(type){if(type==='text'&&textStr){const fontPx=textSizeCM*CM2PX*textScale;const m=measureTextBox(textStr,fontPx);const rc={cx:cx+textOffsetX,cy:cy+textOffsetY,w:m.w,h:m.h,a:textAngle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}if(type==='icon'&&iconImg){const rc={cx:cx+iconOffsetX,cy:cy+iconOffsetY,w:iconImg.width*iconScale,h:iconImg.height*iconScale,a:iconAngle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}if(type==='photo'&&img){const rc={cx:cx+offsetX,cy:cy+offsetY,w:img.width*scale,h:img.height*scale,a:angle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}return null;}const order=['text','icon','photo'];for(const t of order){const info=getRectAndHandle(t);if(!info)continue;const{rc,rot}=info;if(dist({x:px,y:py},rot)<14){activeTarget=t;return t;}if(pointInRotRect(px,py,rc.cx,rc.cy,rc.w,rc.h,rc.a)){activeTarget=t;return t;}}return null;}let mode=null;let scaleCorner=-1;let startPt=null;let startState=null;
+function download(c,fn){const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=fn;a.click();}function shapeLabel(){const map={circle:'圓形',roundrect:'矩形',ellipse:'橢圓形',arch:'拱門型',custom:'客製化形狀'};return map[shape.value]||shape.value;}function baseFileName(){const size=lunyGetEffectiveSizeCm();const w=Number(size.widthCm||0).toFixed(2).replace(/0+$/,'').replace(/\.$/,'');const h=Number(size.heightCm||0).toFixed(2).replace(/0+$/,'').replace(/\.$/,'');return`Luny如你所願客製化貼紙_${shapeLabel()}_${w}x${h}cm`;}function bindName(input,meta){input.addEventListener('change',()=>{const f=input.files&&input.files[0];if(meta)meta.textContent=f?`${f.name}｜準備壓縮預覽圖…`:'尚未選擇檔案';});}bindName(imgInput,imgMeta);bindName(iconInput,iconMeta);
+imgInput.addEventListener('change',async e=>{
+  const ticket=++mainUploadVersion;
+  const file=e.target.files[0];
+  const isPdf=lunyIsLabelPdf(file);
+  const hadPdf=!!lunyLabelPdf;
+  lunyResetLabelPdf();
+  if(isPdf||hadPdf){
+    mainUploadReadyVersion=0;
+    img=null;
+    imgFull=null;
+    lunyCustomInvalidateCutline();
+    drawPreview();
+  }
+  if(!file)return;
+  let uploadStage='decode';
+  try{
+    if(isPdf){
+      if(!window.LUNY_labelPdfSaveSupported||typeof window.LUNY_RESOLUTION_CHECKER?.clearForPdf!=='function'){
+        throw new Error('PDF_MODULE_UNAVAILABLE');
+      }
+      window.LUNY_RESOLUTION_CHECKER.clearForPdf();
+      if(imgMeta)imgMeta.textContent=file.name+'｜正在讀取 PDF…';
+      const pdf={file,ticket,loadingTask:null,page:null,preview:null};
+      lunyLabelPdf=pdf;
+      pdf.preview=await lunyOpenLabelPdf(pdf);
+      if(ticket!==mainUploadVersion){lunyReleasePdfCanvas(pdf.preview);return;}
+      img=imgFull=pdf.preview;
+      if(imgMeta)imgMeta.textContent=file.name+'｜PDF 已載入，請確認文字及內嵌圖片清楚。';
+    }else{
+      if(imgMeta)imgMeta.textContent=file.name+'｜正在產生輕量預覽圖…';
+      const info=await makePreviewImageFromFile(file,UPLOAD_PREVIEW_MAX_PX);
+      if(ticket!==mainUploadVersion)return;
+      img=info.preview;
+      imgFull=info.full;
+      setUploadMeta(imgMeta,file,info,false);
+    }
+    uploadStage='render';
+    const W=cG.width,H=cG.height;
+    if(shape.value==='custom'){
+      lunyCustomInvalidateCutline();
+      lunyCustomFitMainImage();
+      lunyCustomGenerateAndLockCutline(true);
+      activeTarget=null;
+    }else{
+      const targetH=shape.value==='circle'?Math.min(W,H):H;
+      scale=targetH/img.height;
+      offsetX=0;offsetY=0;angle=0;
+      lunyCustomInvalidateCutline();
+    }
+    activeTarget='photo';
+    mainUploadReadyVersion=ticket;
+    drawPreview();
+  }catch(error){
+    if(ticket!==mainUploadVersion)return;
+    mainUploadReadyVersion=0;
+    if(isPdf){
+      lunyResetLabelPdf();
+      drawPreview();
+      // Reset so the same corrected file can be selected again.
+      if(imgInput.files?.[0]===file)imgInput.value='';
+    }
+    console.error('[LUNY] 圖片處理失敗',uploadStage,error);
+    const message=isPdf?lunyPdfUploadError(error):uploadStage==='render'
+      ?'圖片已讀取，但成品預覽產生失敗。請重新整理後再試，或聯繫客服。'
+      :error?.message==='EMPTY_IMAGE_FILE'
+        ?'圖片檔案沒有內容，請重新選擇。':'無法讀取這張圖片，請重新匯出為PNG或JPG後再試。';
+    if(imgMeta)imgMeta.textContent='圖片載入失敗｜'+message;
+    window.dispatchEvent(new CustomEvent('luny:image-load-error',{detail:{stage:uploadStage,code:error?.message}}));
+    alert(message);
+  }
+});
+iconInput.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{if(iconMeta)iconMeta.textContent=`${f.name}｜正在產生輕量預覽圖…`;const info=await makePreviewImageFromFile(f,UPLOAD_ICON_PREVIEW_MAX_PX);iconImg=info.preview;iconFull=info.full;setUploadMeta(iconMeta,f,info,true);const targetPx=2*CM2PX;iconScale=Math.min(targetPx/iconImg.width,targetPx/iconImg.height);iconOffsetX=0;iconOffsetY=0;iconAngle=0;if(shape.value==='custom'){activeTarget=null;lunyCustomScheduleRegenerate();}else{activeTarget='icon';drawPreview();}}catch(err){console.error('[LUNY] QRcode 壓縮載入失敗：',err);if(iconMeta)iconMeta.textContent='QRcode 載入失敗，請換一張圖或降低原始檔大小';alert('QRcode 載入失敗，請換一張圖或降低原始檔大小。');}});function pickTargetAtPoint(px,py){const W=cG.width,H=cG.height,cx=W/2,cy=H/2;function getRectAndHandle(type){if(type==='text'&&textStr){const fontPx=textSizeCM*CM2PX*textScale;const m=measureTextBox(textStr,fontPx);const rc={cx:cx+textOffsetX,cy:cy+textOffsetY,w:m.w,h:m.h,a:textAngle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}if(type==='icon'&&iconImg){const rc={cx:cx+iconOffsetX,cy:cy+iconOffsetY,w:iconImg.width*iconScale,h:iconImg.height*iconScale,a:iconAngle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}if(type==='photo'&&img){const rc={cx:cx+offsetX,cy:cy+offsetY,w:img.width*scale,h:img.height*scale,a:angle};const pts=corners(rc.cx,rc.cy,rc.w,rc.h,rc.a);const topMid=mid(pts[0],pts[1]);const nx=topMid.x-rc.cx,ny=topMid.y-rc.cy;const len=Math.hypot(nx,ny)||1,ux=nx/len,uy=ny/len;return{rc,rot:{x:topMid.x+ux*28,y:topMid.y+uy*28}};}return null;}const order=['text','icon','photo'];for(const t of order){const info=getRectAndHandle(t);if(!info)continue;const{rc,rot}=info;if(dist({x:px,y:py},rot)<14){activeTarget=t;return t;}if(pointInRotRect(px,py,rc.cx,rc.cy,rc.w,rc.h,rc.a)){activeTarget=t;return t;}}return null;}let mode=null;let scaleCorner=-1;let startPt=null;let startState=null;
 function lunyDragSensitivity(dx,dy,pointerType){
   const distance=Math.hypot(dx,dy);
   const touch=pointerType==='touch';
@@ -3030,6 +3286,7 @@ function lunyFilePrepEligibleForWhiteMargin(resolution){
 
 function lunyPreflightImageKey(){
   if(!img)return'none';
+  if(lunyLabelPdf?.preview===img)return 'pdf:'+lunyLabelPdf.ticket+':'+img.width+'x'+img.height;
   const source=String(img.currentSrc||img.src||'');
   const stride=Math.max(1,Math.floor(source.length/256));
   let hash=2166136261;
@@ -3744,7 +4001,7 @@ document.addEventListener('luny:resolutionChecked',function(){
 
 /* Cut proof and print now share the same production bleed render. Guides are
    added only after the shared artwork has been produced. */
-function renderExportCanvas(includeGuides,useFullImage,productionMode){
+function renderExportCanvas(includeGuides,useFullImage,productionMode,fullImage){
   const size=lunyGetEffectiveSizeCm();
   const spec=lunyResolveExportSpec(size.widthCm,size.heightCm,!!productionMode);
   const exportCm2Px=spec.actualPpi/2.54;
@@ -3760,6 +4017,7 @@ function renderExportCanvas(includeGuides,useFullImage,productionMode){
     showMinText:showTestText,
     isPreview:false,
     useFullImage:!!useFullImage,
+    fullImage,
     autoBleedForPrint:!!productionMode
   });
   return out;
@@ -3800,21 +4058,29 @@ window.getPrintAndCutBlobs=async function(){
   }
 
   const base=baseFileName();
-  let printCanvas=null,cutCanvas=null;
+  let printCanvas=null,cutCanvas=null,pdfCanvas=null;
   let printBlob=null,cutBlob=null;
   let printSpec=null,cutSpec=null;
 
   try{
+    if(lunyLabelPdf){
+      const pdf=lunyLabelPdf;
+      const preflightKey=lunyPreflightStateKey();
+      pdfCanvas=await lunyRenderLabelPdfForOutput(pdf);
+      if(lunyPreflightStateKey()!==preflightKey){
+        throw new Error('PDF 編輯內容已更新，請重新確認預覽後再加入清單。');
+      }
+    }
     // 先產生印刷檔並立即轉成 Blob，完成後釋放大型 Canvas，
     // 避免印刷與切割兩張高解析 Canvas 同時占用記憶體。
-    printCanvas=renderPrintCanvas();
+    printCanvas=renderPrintCanvas(pdfCanvas);
     if(!printCanvas)throw new Error("無法產生 print canvas");
     printSpec=printCanvas.__lunyExportSpec||null;
     printBlob=await lunyCanvasToPngBlob(printCanvas,'印刷檔');
     printCanvas.width=1;printCanvas.height=1;printCanvas=null;
 
     // 正式切割檔使用相同動態 PPI，並改用原始完整圖片。
-    cutCanvas=renderExportCanvas(true,true,true);
+    cutCanvas=renderExportCanvas(true,true,true,pdfCanvas);
     if(!cutCanvas)throw new Error("無法產生 cut canvas");
     cutSpec=cutCanvas.__lunyExportSpec||null;
     cutBlob=await lunyCanvasToPngBlob(cutCanvas,'切割檔');
@@ -3823,6 +4089,8 @@ window.getPrintAndCutBlobs=async function(){
     try{if(printCanvas){printCanvas.width=1;printCanvas.height=1;}}catch(e){}
     try{if(cutCanvas){cutCanvas.width=1;cutCanvas.height=1;}}catch(e){}
     throw err;
+  }finally{
+    lunyReleasePdfCanvas(pdfCanvas);
   }
 
   if(!printBlob||!cutBlob){

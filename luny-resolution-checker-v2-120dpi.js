@@ -518,6 +518,14 @@
     }));
   }
 
+  function clearForPdf() {
+    STATE.lastFile = null;
+    STATE.lastImage = null;
+    STATE.lastResult = null;
+    const box = document.getElementById('luny-resolution-notice');
+    if (box) box.style.display = 'none';
+  }
+
   function runCheck(file) {
     if (!file || !file.type || !file.type.startsWith('image/')) return;
 
@@ -527,6 +535,10 @@
     const objectUrl = URL.createObjectURL(file);
 
     img.onload = function () {
+      if (STATE.lastFile !== file) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
       STATE.lastImage = img;
 
       const printWidthCm = getNumberValue(CONFIG.widthSelectors, CONFIG.fallbackWidthCm);
@@ -581,7 +593,11 @@
 
       input.addEventListener('change', function () {
         const file = input.files && input.files[0];
-        if (file) runCheck(file);
+        if (input.id === 'imgFile' && window.LUNY_labelPdf?.isFile(file)) {
+          clearForPdf();
+        } else if (file) {
+          runCheck(file);
+        }
       });
     });
   }
@@ -647,6 +663,7 @@
     window.LUNY_RESOLUTION_CHECKER = {
       config: CONFIG,
       state: STATE,
+      clearForPdf,
 
       recheck: function () {
         if (STATE.lastFile) {
