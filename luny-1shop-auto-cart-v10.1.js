@@ -432,6 +432,8 @@
 (function installLunyOneShopCartV10(){
   "use strict";
 
+  // /checkout-confirm owns the split-payment runtime and its GAS-backed handoff.
+  if(location.pathname.replace(/\/+$/, "") === "/checkout-confirm") return;
   if(window.__LUNY_ONESHOP_CART_ABSOLUTE_V10__) return;
   window.__LUNY_ONESHOP_CART_ABSOLUTE_V10__ = "2026-08-14.10.1";
 
@@ -1275,3 +1277,4 @@
   setTimeout(applyNoindex, 1500);
   setTimeout(applyNoindex, 3000);
 })();
+

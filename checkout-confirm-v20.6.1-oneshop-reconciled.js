@@ -1,6 +1,6 @@
 /*!
  * LUNY checkout-confirm external runtime
- * Version: 2026-09-04.20.6.1
+ * Version: 2026-12-05.20.6.2
  * Load at the original checkout-confirm script position without async/defer.
  */
 window.__LUNY_CHECKOUT_CONFIRM_CART_READY_FIX_V206__ = "2026-09-04.20.6.1-full";
@@ -65,7 +65,10 @@ const LUNY_GAS_BUSY_MAX_RETRY_MS = 4000;
 const LUNY_OFFICIAL_LAUNCH_TIMEOUT_MS = 90000;
 const LUNY_OFFICIAL_READY_STABLE_MS = 700;
 let LUNY_V17_PREWRITE_FLIGHT = null;
-let LUNY_V17_LAST_SUCCESS_KEY = "";
+let LUNY_V17_LAST_SUCCESS = null;
+const LUNY_FINAL_HANDOFF_KEY = "LUNY_ONESHOP_CHECKOUT_V17";
+const LUNY_FINAL_HANDOFF_MESSAGE = "結帳資料已逾期或更新，請回確認頁重新同步";
+let lunyHandoffExpiryTimer;
 let LUNY_V17_ENTRY_ATTEMPTS = 0;
 let LUNY_V17_ENTRY_FLIGHT = null;
 let LUNY_V17_ENTRY_RETRY_TIMER = null;
@@ -400,6 +403,75 @@ async function LUNY_V17_preparePackage(pack){
   try{ localStorage.setItem(CHECKOUT_TOKEN_KEY, checkoutToken); }catch(e){}
   return pack;
 }
+
+function LUNY_V17_sameHandoffIdentity(left, right){
+  return !!left && !!right && left.checkoutToken === right.checkoutToken &&
+    left.configurationId === right.configurationId &&
+    Number(left.revision) === Number(right.revision) &&
+    left.syncKey === right.syncKey && left.cartFingerprint === right.cartFingerprint;
+}
+
+function LUNY_V17_cartSnapshot(){
+  return JSON.stringify(loadCartItems().map(function(item){
+    return [item.designId, item.productType, item.productCode, item.price,
+      LUNY_V17_stableValue(stripLargeImageDataForSheet(item.quote || {}))];
+  }));
+}
+
+function LUNY_V17_publishHandoff(pack, prewrite, cartRewriteKey, note, cartSnapshot){
+  const expiresAt = Date.parse(prewrite && prewrite.expiresAt || "");
+  const current = safeParseJson(localStorage.getItem(LUNY_V17_identityStorageKey(pack.syncKey)), null);
+  if(!Number.isFinite(expiresAt) || expiresAt <= Date.now() ||
+    cartSnapshot !== LUNY_V17_cartSnapshot() ||
+    !LUNY_V17_sameHandoffIdentity(pack, prewrite) || !LUNY_V17_sameHandoffIdentity(pack, current)){
+    throw new Error(LUNY_FINAL_HANDOFF_MESSAGE);
+  }
+  const handoff = {
+    v:17, checkoutToken:pack.checkoutToken, total:pack.total, note,
+    configurationId:pack.configurationId, revision:pack.revision, syncKey:pack.syncKey,
+    cartFingerprint:pack.cartFingerprint, cartRewriteKey, expiresAt, savedAt:Date.now()
+  };
+  // Only publish after the checked GAS response. The URL is a route, not a source of authority.
+  sessionStorage.setItem(LUNY_FINAL_HANDOFF_KEY, JSON.stringify({...handoff, cartSnapshot}));
+  localStorage.setItem(LUNY_FINAL_HANDOFF_KEY, JSON.stringify(handoff));
+  LUNY_V17_scheduleHandoffExpiry();
+}
+
+window.LUNY_CHECKOUT_READ_HANDOFF_V1 = function(){
+  try{
+    const tab = safeParseJson(sessionStorage.getItem(LUNY_FINAL_HANDOFF_KEY), null);
+    if(!tab || !Number.isFinite(tab.expiresAt) || tab.expiresAt <= Date.now()) return null;
+    const shared = safeParseJson(localStorage.getItem(LUNY_FINAL_HANDOFF_KEY), null);
+    const current = safeParseJson(localStorage.getItem(LUNY_V17_identityStorageKey(tab.syncKey)), null);
+    if(!LUNY_V17_sameHandoffIdentity(tab, shared) || !LUNY_V17_sameHandoffIdentity(tab, current) ||
+      tab.cartRewriteKey !== shared.cartRewriteKey || tab.total !== shared.total ||
+      tab.expiresAt !== shared.expiresAt || tab.cartSnapshot !== LUNY_V17_cartSnapshot()) return null;
+    const params = new URLSearchParams(location.search);
+    new URLSearchParams(location.hash.replace(/^#!?/, "")).forEach((value, key) => params.set(key, value));
+    const fields = {
+      checkoutToken:tab.checkoutToken, token:tab.checkoutToken,
+      configurationId:tab.configurationId, revision:tab.revision, syncKey:tab.syncKey,
+      cartFingerprint:tab.cartFingerprint, cartRewriteKey:tab.cartRewriteKey, rewriteKey:tab.cartRewriteKey,
+      checkoutTotal:tab.total, luny_qty:tab.total
+    };
+    if(Object.keys(fields).some(key => params.has(key) && params.get(key) !== String(fields[key]))) return null;
+    return tab;
+  }catch(error){
+    return null;
+  }
+};
+
+function LUNY_V17_scheduleHandoffExpiry(){
+  clearTimeout(lunyHandoffExpiryTimer);
+  const handoff = window.LUNY_CHECKOUT_READ_HANDOFF_V1();
+  if(handoff){
+    lunyHandoffExpiryTimer = setTimeout(function(){
+      window.dispatchEvent(new Event("luny:checkout-freshness"));
+    }, Math.max(0, handoff.expiresAt - Date.now()));
+  }
+}
+
+window.addEventListener("pageshow", LUNY_V17_scheduleHandoffExpiry);
 
 function setLunyCookie(key, value){
   try{
@@ -1699,8 +1771,9 @@ async function LUNY_V17_ensurePrewrite(pack, options){
     ? LUNY_GAS_BUSY_MAX_CLICK_RETRIES
     : 0;
 
-  if(LUNY_V17_LAST_SUCCESS_KEY === key){
-    return { ok:true, idempotent:true, prewriteState:"client_cached" };
+  if(LUNY_V17_LAST_SUCCESS && LUNY_V17_LAST_SUCCESS.key === key &&
+    Date.parse(LUNY_V17_LAST_SUCCESS.result.expiresAt) > Date.now()){
+    return LUNY_V17_LAST_SUCCESS.result;
   }
 
   const existing = LUNY_V17_PREWRITE_FLIGHT;
@@ -1751,7 +1824,7 @@ async function LUNY_V17_ensurePrewrite(pack, options){
         maxBusyRetries
       });
       flight.result = result;
-      LUNY_V17_LAST_SUCCESS_KEY = key;
+      LUNY_V17_LAST_SUCCESS = {key, result};
       safeStorageRemove(localStorage, CHECKOUT_STARTED_RETRY_KEY);
       return result;
     }catch(error){
@@ -2653,6 +2726,7 @@ async function goToProductCheckout(){
     startCheckoutCountdown(15, "preparing");
 
     // 每次按鈕都重新計算 cartFingerprint；若資料改變，revision 會前進一版。
+    const cartSnapshot = LUNY_V17_cartSnapshot();
     const pack = await LUNY_V17_preparePackage(buildFinalCheckoutPayload());
     persistFinalCheckoutPayload(pack);
 
@@ -2663,7 +2737,7 @@ async function goToProductCheckout(){
     }
 
     // 同一 fingerprint 若仍在預寫，等待同一個 Promise；失敗就留在本頁。
-    await LUNY_V17_ensurePrewrite(pack, {
+    const prewrite = await LUNY_V17_ensurePrewrite(pack, {
       source:"click",
       timeoutMs:LUNY_GAS_CLICK_TIMEOUT_MS
     });
@@ -2684,6 +2758,7 @@ async function goToProductCheckout(){
     const shortGroupToken = String(pack.groupId || pack.checkoutToken || "").split("-").pop();
     const noteText = "對帳編號：" + pack.checkoutToken + "｜G:" + shortGroupToken + "｜" + pack.designs.length + "款";
     const cartRewriteKey = makeCartRewriteKey(pack);
+    LUNY_V17_publishHandoff(pack, prewrite, cartRewriteKey, noteText, cartSnapshot);
     window.__LUNY_EXPECTED_CART_REWRITE_KEY__ = cartRewriteKey;
     window.__LUNY_ONESHOP_AUTO_CART_STATE__ = null;
 
@@ -2855,3 +2930,4 @@ window.addEventListener("popstate", function(){
 window.addEventListener("scroll", queueCheckoutFloatingPanelScopeSync, { passive:true });
 window.addEventListener("resize", queueCheckoutFloatingPanelScopeSync);
 window.addEventListener("online", function(){ scheduleEntryPrewrite(250); });
+
