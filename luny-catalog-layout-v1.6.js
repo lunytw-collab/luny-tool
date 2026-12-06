@@ -1044,6 +1044,24 @@ async function onlineSave(){
 function install(){
   if(!$('controls')||!$('canvasGuides')||!window.buildOrderPayload)return;
   const style=document.createElement('style');style.textContent=`
+  .page-shell > .layout-main:has(> #lunyCatalogHero){
+    grid-template-columns:minmax(0,1fr)!important;
+    grid-template-areas:"visual" "quote" "preview"!important;
+    gap:clamp(16px,2vw,24px)!important
+  }
+  .page-shell > .layout-main > #lunyCatalogHero{
+    position:relative!important;top:auto!important;align-self:start;justify-self:center;
+    width:min(100%,760px);min-height:0!important;height:clamp(220px,30vw,350px)!important;
+    background:#f3efe9
+  }
+  #lunyCatalogHero .luny-live-gallery-track,
+  #lunyCatalogHero .luny-live-gallery-slide{
+    min-height:0!important;height:100%!important;background:#f3efe9
+  }
+  #lunyCatalogHero .luny-live-gallery-img{
+    display:block;width:100%;height:100%!important;min-height:0!important;
+    object-fit:contain!important;object-position:center
+  }
   #luny-catalog-layout{margin:20px 0;color:#262626;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif;text-align:left;min-width:0}
   #luny-catalog-layout *{box-sizing:border-box}#luny-catalog-layout [hidden]{display:none!important}
   #luny-catalog-layout button,#luny-catalog-layout input,#luny-catalog-layout select{font:inherit}
