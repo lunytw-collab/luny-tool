@@ -97,7 +97,13 @@
   };
 
 
+  var confirmedThisPage=Object.create(null);
   var gate=window[NAME]={
+    confirmCompletion:function(state){
+      if(state&&state.checkoutToken&&state.orderNo&&state.bindStatus==="complete"){
+        confirmedThisPage[STATUS+state.checkoutToken]=JSON.stringify(state);
+      }
+    },
     version:"2026-08-25.2",
     release:function(id,fallback){
       id=String(id||"").trim();
@@ -176,7 +182,9 @@
       for(var i=0;i<localStorage.length;i+=1){
         var storageKey=localStorage.key(i);
         if(!storageKey||storageKey.indexOf(STATUS)!==0)continue;
-        var state=JSON.parse(localStorage.getItem(storageKey)||"{}");
+        var rawState=localStorage.getItem(storageKey)||"{}";
+        if(confirmedThisPage[storageKey]!==rawState)continue;
+        var state=JSON.parse(rawState);
         var status=String(state.bindStatus||state.status||"").toLowerCase();
         var updatedAt=Date.parse(state.updatedAt||"")||0;
         var result=state.result||{};
@@ -1539,12 +1547,16 @@ Amount/time/group guessing is forbidden.
   }
 
 
+  // Per-page fallback keeps terminal state and retry budgets when storage is unavailable.
+  const paymentRetryMemory = Object.create(null);
+  const paymentContractSeen = Object.create(null);
   function readRetry(token, orderNo){
-    try{
-      return safeParse(localStorage.getItem(retryKey(token, orderNo)), null);
-    }catch(_){
-      return null;
-    }
+    const key=retryKey(token,orderNo),memory=paymentRetryMemory[key];
+    let saved=null;
+    try{saved=safeParse(localStorage.getItem(key),null);}catch(_){}
+    const state=memory&&(!saved||Date.parse(memory.updatedAt)>=Date.parse(saved.updatedAt))?memory:saved;
+    if(state&&state.lastResult&&state.lastResult.paymentContract==="luny-payment-v3")paymentContractSeen[key]=true;
+    return state||null;
   }
 
 
@@ -1575,6 +1587,7 @@ Amount/time/group guessing is forbidden.
 
 
     renderBindStatus(status, value);
+    return value;
   }
 
 
@@ -1590,7 +1603,14 @@ Amount/time/group guessing is forbidden.
 
 
   function saveRetry(token, orderNo, request, resultOrError, retryable){
+    const key=retryKey(token,orderNo);
     const previous = readRetry(token, orderNo) || {};
+    if(resultOrError&&resultOrError.paymentContract==="luny-payment-v3")paymentContractSeen[key]=true;
+    // Transport failure is not a new server contract, but must retain the existing PC polling boundary.
+    if(resultOrError instanceof Error && paymentContractSeen[key]){
+      resultOrError={paymentContract:"luny-payment-v3",outcome:"retry",terminal:false,retryable:true,
+        code:resultOrError.name==="AbortError"?"BIND_TIMEOUT":"BIND_NETWORK_ERROR"};
+    }
     const attempts = Number(previous.attempts || 0) + 1;
 
 
@@ -1617,7 +1637,9 @@ Amount/time/group guessing is forbidden.
 
 
     const delay = serverRetryAfter > 0
-      ? Math.max(1500, Math.min(300000, serverRetryAfter))
+      ? (resultOrError&&resultOrError.paymentContract==="luny-payment-v3"
+          ? Math.max(1000,Math.min(86400000,serverRetryAfter))
+          : Math.max(1500, Math.min(300000, serverRetryAfter)))
       : fallbackDelay;
 
 
@@ -1640,6 +1662,7 @@ Amount/time/group guessing is forbidden.
     };
 
 
+    paymentRetryMemory[key]=value;
     try{
       localStorage.setItem(retryKey(token, orderNo), JSON.stringify(value));
     }catch(_){}
@@ -1673,6 +1696,12 @@ Amount/time/group guessing is forbidden.
     const state = readRetry(token, orderNo);
 
 
+    if(state && state.lastResult && state.lastResult.paymentContract === "luny-payment-v3" &&
+       (state.retryable === false || Number(state.attempts||0)>=CFG.maxAutomaticAttempts)){
+      clearTimeout(retryTimer);
+      renderPaymentContract(state.lastResult.outcome||"rejected",orderNo,token,Number(state.attempts||0)>=CFG.maxAutomaticAttempts&&state.retryable!==false);
+      return true;
+    }
     if (!state || state.retryable === false) return false;
 
 
@@ -1854,11 +1883,13 @@ Amount/time/group guessing is forbidden.
 
     removeWindowNameCompletionHandoff(token);
     removeAllRetryKeysForToken(token);
-    saveStatus(token, "complete", {
+    const completionState=saveStatus(token, "complete", {
       orderNo,
       bindStatus: "complete",
       result: sanitize(result || {})
     });
+    const conversionGate=window.__LUNY_PAID_CONVERSION_GATE_V2__;
+    if(conversionGate&&typeof conversionGate.confirmCompletion==="function")conversionGate.confirmCompletion(completionState);
 
 
     if (observer){
@@ -1869,6 +1900,61 @@ Amount/time/group guessing is forbidden.
 
     clearTimeout(retryTimer);
     clearTimeout(receiverCaptureTimer);
+  }
+
+
+  // Offline proposal: payment callback state is separate from native fulfillment progress.
+  function paymentContractView(result, orderNo, token){
+    if(!result||typeof result!=="object")return null;
+    const r=result,outcome=r.outcome;
+    const invalid={valid:false,outcome:"rejected",retryable:false,terminal:true};
+    const pc=["paymentContract","paymentCompatibilityRejected","outcome","accepted","persisted","terminal","processingOwner"]
+      .some(function(k){return Object.prototype.hasOwnProperty.call(r,k);})||/^PC_|^BIND_VERIFIED_COMPLETE$/.test(String(r.code||""));
+    if(!pc){
+      // Legitimate legacy complete responses require their existing success flag.
+      return String(r.bindStatus||r.status||"").toLowerCase()==="complete"&&r.ok!==true?invalid:null;
+    }
+    const allowed=["queued","retry","complete","expired","manual_review","rejected"];
+    const pending=outcome==="queued"||outcome==="retry";
+    const expectedStatus=outcome==="complete"?"complete":outcome==="queued"?"queued":outcome==="retry"?"partial":"abnormal";
+    const valid=r.paymentContract==="luny-payment-v3"&&allowed.indexOf(outcome)>=0&&
+      r.orderNo===orderNo&&typeof r.checkoutToken==="string"&&(!token||!r.checkoutToken||r.checkoutToken===token)&&
+      typeof r.code==="string"&&!!r.code.trim()&&typeof r.ok==="boolean"&&typeof r.accepted==="boolean"&&typeof r.persisted==="boolean"&&
+      r.paymentCompatibilityRejected===(outcome!=="complete")&&r.bindStatus===expectedStatus&&r.status===expectedStatus&&
+      r.terminal===!pending&&r.retryable===pending&&
+      (!pending||(Number.isFinite(r.retryAfterMs)&&r.retryAfterMs>=1000&&r.retryAfterMs<=86400000))&&
+      (outcome!=="queued"||r.accepted&&r.persisted&&!r.ok)&&
+      (outcome!=="retry"||!r.ok&&!r.accepted)&&
+      (outcome!=="complete"||r.ok&&r.accepted&&r.persisted&&r.apiVerified===true&&r.readbackVerified===true&&
+        r.productionSync==="done"&&r.code==="BIND_VERIFIED_COMPLETE"&&!!r.checkoutToken.trim())&&
+      (outcome==="complete"||r.ok===false);
+    return valid?{valid:true,outcome:outcome,retryable:pending,terminal:!pending}:invalid;
+  }
+  function renderPaymentContract(outcome, orderNo, token, exhausted){
+    if (!document.body) return;
+    const host=ensureOrderPanels();if(!host)return;
+    let box=document.getElementById("lunyPaymentVerificationStatus");
+    if(!box){box=document.createElement("section");box.id="lunyPaymentVerificationStatus";box.setAttribute("aria-live","polite");host.appendChild(box);}
+    const messages={
+      queued:"訂單資料已排入系統處理，正在確認工作表。這不代表已開始印製。",
+      retry:"目前尚未完成核對，系統會稍後再查詢。",
+      expired:"此筆結帳已超過自動處理期限，請聯繫 LUNY 確認付款與訂單狀態。",
+      manual_review:"此筆訂單需要人工確認，請聯繫 LUNY。請勿重新下單或重複付款。",
+      rejected:"目前無法確認此筆訂單資料，請聯繫 LUNY。請勿重新下單或重複付款。",
+      complete:"訂單與工作表已核對完成。實際製作及出貨進度請以訂單狀態為準。"
+    };
+    box.textContent=exhausted?"自動查詢已暫停，您可以查詢最新狀態或聯繫 LUNY。":messages[outcome]||messages.rejected;
+    if(outcome!=="complete"){
+      const button=document.createElement("button");button.type="button";button.textContent="查詢最新狀態";
+      button.onclick=function(){
+        // Reset only this browser's polling budget; backend terminal holds remain immutable.
+        const key=retryKey(token||"NO_TRUSTED_TOKEN",orderNo);
+        delete paymentRetryMemory[key];
+        try{localStorage.removeItem(key);}catch(_){}
+        // If stale persisted state could not be removed, remain fail-closed; do not reset server holds.
+        clearTimeout(retryTimer);void attemptBind("explicit_payment_status_refresh");
+      };box.appendChild(button);
+    }
   }
 
 
@@ -1907,11 +1993,7 @@ Amount/time/group guessing is forbidden.
     }
 
 
-    if (token && payload && hasAlreadyCompleted(token, orderNo)){
-      markComplete(token, orderNo, { alreadyComplete: true });
-      loadAndRenderSummary(orderNo, payload);
-      return;
-    }
+    // Local completion cache is not fresh authoritative payment/production proof.
 
 
     running = true;
@@ -2021,6 +2103,17 @@ Amount/time/group guessing is forbidden.
         body: JSON.stringify(request)
       }, CFG.bindTimeoutMs);
 
+
+      const paymentView = paymentContractView(result, orderNo, token);
+      if(paymentView && (!paymentView.valid || paymentView.outcome !== "complete")){
+        const contractResult=paymentView.valid?result:{paymentContract:"luny-payment-v3",outcome:"rejected",terminal:true,retryable:false,code:"PAYMENT_RESPONSE_INVALID"};
+        const state=saveRetry(token||"NO_TRUSTED_TOKEN",orderNo,request,contractResult,paymentView.retryable);
+        saveStatus(token||"",paymentView.outcome,{orderNo,bindStatus:paymentView.outcome,retryable:paymentView.retryable,code:contractResult.code||"",paymentContract:"luny-payment-v3"});
+        renderPaymentContract(paymentView.outcome,orderNo,token,paymentView.retryable&&state.attempts>=CFG.maxAutomaticAttempts);
+        scheduleRetry(token||"NO_TRUSTED_TOKEN",orderNo,state);
+        return;
+      }
+      if(paymentView)renderPaymentContract("complete",orderNo,token,false);
 
       const bindStatus = clean(
         result && (result.bindStatus || result.status)
@@ -3341,7 +3434,7 @@ Amount/time/group guessing is forbidden.
       if (
         target &&
         target.closest &&
-        target.closest("#lunyPhase1BindStatus,#lunyPhase1OrderSummary,#lunyOrderProgress")
+        target.closest("#lunyPhase1BindStatus,#lunyPhase1OrderSummary,#lunyOrderProgress,#lunyPaymentVerificationStatus")
       ){
         return true;
       }
@@ -3358,7 +3451,7 @@ Amount/time/group guessing is forbidden.
           node.id === "lunyPhase1BindStatus" ||
           node.id === "lunyPhase1OrderSummary" ||
           (node.closest &&
-            node.closest("#lunyPhase1BindStatus,#lunyPhase1OrderSummary,#lunyOrderProgress"))
+            node.closest("#lunyPhase1BindStatus,#lunyPhase1OrderSummary,#lunyOrderProgress,#lunyPaymentVerificationStatus"))
         );
       });
     }
@@ -3400,4 +3493,5 @@ Amount/time/group guessing is forbidden.
     setTimeout(boot, 0);
   }
 })();
+
 
