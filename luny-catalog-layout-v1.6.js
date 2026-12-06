@@ -1051,8 +1051,15 @@ function install(){
   #luny-catalog-layout button:disabled{opacity:.45;cursor:not-allowed}#luny-catalog-layout button[aria-pressed=true],#luny-catalog-layout button.primary{background:#a36a3a;color:white;border-color:#a36a3a}
   #luny-catalog-layout .lc-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
   #luny-catalog-layout p{line-height:1.65;margin:7px 0}#luny-catalog-layout .lc-muted{color:#71685f;font-size:13px}
-  #luny-catalog-layout .lc-grid{display:grid;grid-template-columns:minmax(190px,240px) minmax(0,1fr);gap:18px;align-items:start}
-  #luny-catalog-layout .lc-panel{padding:14px;border:1px solid #e5ded4;border-radius:14px;background:#fff;min-width:0}
+  #luny-catalog-layout #lc-workspace{display:grid;gap:16px}
+  #luny-catalog-layout .lc-panel{padding:16px;border:1px solid #e5ded4;border-radius:14px;background:#fff;min-width:0}
+  #luny-catalog-layout h3{margin:0;font-size:18px;line-height:1.4}
+  #luny-catalog-layout .lc-split{display:flex;flex-wrap:wrap;gap:16px}
+  #luny-catalog-layout .lc-split>div{flex:1 1 250px;min-width:0}
+  #luny-catalog-layout .lc-preview-panel{display:grid;gap:12px;align-content:start}
+  #luny-catalog-layout .lc-preview-header{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+  #luny-catalog-layout .lc-preview-header .lc-row,#luny-catalog-layout #lc-view-note{margin:0}
+  #luny-catalog-layout #lc-object-tools h3{margin-bottom:6px}
   #luny-catalog-layout .lc-label{font-weight:700;display:block;margin:12px 0 5px}#luny-catalog-layout input[type=file]{display:block;width:100%;font-size:13px}
   #luny-catalog-layout .lc-items{max-height:280px;overflow:auto;display:grid;gap:6px;margin:10px 0}
   #luny-catalog-layout .lc-item{display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px 8px;text-align:left;padding:7px;width:100%}
@@ -1061,8 +1068,9 @@ function install(){
   #luny-catalog-layout .lc-item img{width:34px;height:34px;object-fit:contain;grid-row:span 2}#luny-catalog-layout .lc-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
   #luny-catalog-layout .lc-item small{font-size:11px}#luny-catalog-layout .lc-item.is-selected{border:2px solid #a36a3a;background:#faf4ed}
   #luny-catalog-layout #lc-shape{width:100%;padding:9px;border:1px solid #ddd;border-radius:7px;background:#fff}#luny-catalog-layout .lc-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}#luny-catalog-layout .lc-fields label{font-size:12px}#luny-catalog-layout input[type=number]{width:100%;min-width:0;border:1px solid #ddd;border-radius:7px;padding:8px}
-  #luny-catalog-layout .lc-stage{padding:14px;background:#eeebe6;border-radius:12px;text-align:center;overflow:hidden}
-  #lc-canvas{display:block;width:100%;height:auto;max-width:620px;margin:auto;box-shadow:0 3px 16px #0002;touch-action:none;background:white}
+   #luny-catalog-layout .lc-stage{padding:clamp(10px,2.4vw,24px);background:#eeebe6;border-radius:12px;text-align:center;overflow:hidden}
+   #lc-canvas{display:block;width:min(100%,640px,58vh);width:min(100%,640px,58svh);height:auto;margin:auto;box-shadow:0 3px 16px #0002;touch-action:none;background:#fff}
+   #lc-canvas:focus-visible{outline:2px solid #81522d;outline-offset:4px}
   #luny-catalog-layout #lc-artwork-dialog{width:min(760px,calc(100% - 24px));max-width:none;max-height:calc(100% - 24px);padding:18px;border:1px solid #e5ded4;border-radius:14px;background:#fff;color:#262626;overflow:auto}
   #lc-artwork-dialog::backdrop{background:#211c18a8}
   #lc-artwork-dialog h3{margin:0;font-size:19px}#lc-artwork-name{overflow-wrap:anywhere}
@@ -1096,16 +1104,60 @@ function install(){
   #lc-order-method p{font-size:13px;color:#71685f;line-height:1.65;margin:10px 0 0}
   #lc-order-method .lc-service-choices{display:grid;gap:8px;margin:10px 0}#lc-order-method .lc-service-choices label{display:flex;gap:9px;align-items:flex-start;border:1px solid #ded5c9;border-radius:9px;padding:12px;cursor:pointer}
   #lc-order-method .lc-service-choices label:has(input:checked){border-color:#a36a3a;background:#faf4ed}#lc-order-method .lc-service-choices input{margin:4px 0 0;flex:0 0 auto}#lc-order-method .lc-service-choices small{display:block;color:#71685f;font-size:12px;line-height:1.6;margin-top:3px}
-  @media(max-width:680px){#luny-catalog-layout .lc-grid{grid-template-columns:minmax(0,1fr)}#luny-catalog-layout .lc-items{max-height:160px;grid-template-columns:1fr 1fr}#luny-catalog-layout .lc-stage{padding:8px}#luny-catalog-layout .lc-fields{grid-template-columns:1fr 1fr}}
+   @media(max-width:680px){#luny-catalog-layout .lc-panel{padding:12px}#luny-catalog-layout .lc-items{max-height:160px}}
   `;document.head.append(style);
   root=document.createElement('section');root.id='luny-catalog-layout';
-  root.innerHTML=`<h3>線上編輯與成品預覽</h3>
-  <div id="lc-workspace"><p class="lc-muted">可上傳多張圖片與一張固定底圖。圖片寬、高皆至少 1.5 cm；刀線距紙邊、刀線彼此至少 5 mm。刀線沿圖案向外保留約 2 mm 白邊，平滑處可能略增。</p>
-  <div class="lc-row"><label>紙張 <select id="lc-paper" aria-label="排版紙張"><option>A4</option><option>A5</option><option selected>A6</option></select></label><strong id="lc-size-note"></strong></div>
-  <div class="lc-grid"><aside class="lc-panel"><label for="lc-files" class="lc-label">加入貼紙圖片（可多選）</label><input type="file" id="lc-files" multiple accept="image/png,image/jpeg,image/webp"><p class="lc-muted">透明 PNG 最適合產生造型刀線。JPG／單色底圖可辨識外框；照片可選矩形外框。每個上傳物件視為一張小貼紙，可個別選矩形、圓形或客製形狀。</p>
-  <label class="lc-label" for="lc-bg">滿版底圖（選填・固定不移動）</label><input type="file" id="lc-bg" accept="image/png,image/jpeg,image/webp"><p class="lc-muted" id="lc-bg-note">底圖置中填滿；比例不同時會裁去多餘部分。</p><div class="lc-row"><button type="button" id="lc-remove-bg">移除底圖</button><label>底色 <input id="lc-color" type="color" value="#ffffff"></label></div>
-  <div id="lc-items" class="lc-items" aria-label="貼紙物件清單"></div><div id="lc-properties" hidden><strong>選取圖片</strong><label class="lc-label" for="lc-shape">這張圖片的形狀</label><select id="lc-shape" aria-label="選取圖片的形狀"><option value="rectangle">矩形</option><option value="circle">圓形</option><option value="custom">客製形狀</option></select><div class="lc-fields">${field('<span id="lc-width-caption">圖片寬（cm）</span>','lc-width',2.5,.1,1.5)}${field('高（cm）','lc-height',2.5,.1,1.5)}${field('旋轉（度）','lc-angle',0,1)}${field('中心 X（cm）','lc-x',3,.1)}${field('中心 Y（cm）','lc-y',3,.1)}</div><p id="lc-resize-note" class="lc-muted"></p><p id="lc-item-note" class="lc-muted"></p><div class="lc-row"><button type="button" id="lc-duplicate">複製</button><button type="button" id="lc-remove">刪除圖片</button></div></div><button type="button" id="lc-arrange">自動整理位置</button></aside>
-  <div class="lc-panel"><div class="lc-row" role="group" aria-label="預覽模式"><button type="button" data-lc-view="edit" aria-pressed="true">排版編輯</button><button type="button" data-lc-view="finished" aria-pressed="false">成品預覽</button></div><div class="lc-stage"><canvas id="lc-canvas" tabindex="0" aria-label="圖鑑排版畫布，可點選拖曳圖片並使用方向鍵移動"></canvas></div><p id="lc-view-note" class="lc-muted"></p><div id="lc-errors" class="lc-check" role="status"></div><div class="lc-row"><button type="button" id="lc-generate" class="primary">確認排版・看成品</button></div><p id="lc-status" aria-live="polite"></p><label id="lc-confirm-wrap" class="lc-confirm" hidden><input type="checkbox" id="lc-confirm">我已確認圖片、實際尺寸、底圖裁切與成品預覽，並了解製作前仍須審稿。</label></div></div></div>`;
+   root.innerHTML=`<div id="lc-workspace">
+    <section class="lc-panel" aria-labelledby="lc-upload-title">
+      <h3 id="lc-upload-title">上傳圖片與底圖</h3>
+      <p class="lc-muted">圖片寬、高皆至少 1.5 cm；刀線距紙邊、刀線彼此至少 5 mm。刀線沿圖案向外保留約 2 mm 白邊，平滑處可能略增。</p>
+      <div class="lc-row"><label>紙張 <select id="lc-paper" aria-label="排版紙張"><option>A4</option><option>A5</option><option selected>A6</option></select></label><strong id="lc-size-note"></strong></div>
+      <div class="lc-split">
+        <div>
+          <label for="lc-files" class="lc-label">加入貼紙圖片（可多選）</label>
+          <input type="file" id="lc-files" multiple accept="image/png,image/jpeg,image/webp">
+          <p class="lc-muted">透明 PNG 最適合產生造型刀線。JPG／單色底圖可辨識外框；照片可選矩形外框。每張上傳圖片可個別選矩形、圓形或客製形狀。</p>
+        </div>
+        <div>
+          <label class="lc-label" for="lc-bg">滿版底圖（選填・固定不移動）</label>
+          <input type="file" id="lc-bg" accept="image/png,image/jpeg,image/webp">
+          <p class="lc-muted" id="lc-bg-note">底圖置中填滿；比例不同時會裁去多餘部分。</p>
+          <div class="lc-row"><button type="button" id="lc-remove-bg">移除底圖</button><label>底色 <input id="lc-color" type="color" value="#ffffff"></label></div>
+        </div>
+      </div>
+    </section>
+    <section class="lc-panel lc-preview-panel" aria-labelledby="lc-preview-title">
+      <div class="lc-preview-header">
+        <h3 id="lc-preview-title">排版畫布</h3>
+        <div class="lc-row" role="group" aria-label="預覽模式"><button type="button" data-lc-view="edit" aria-pressed="true">排版編輯</button><button type="button" data-lc-view="finished" aria-pressed="false">成品預覽</button></div>
+      </div>
+      <div class="lc-stage">
+        <canvas id="lc-canvas" tabindex="0" aria-label="圖鑑排版畫布，可點選拖曳圖片並使用方向鍵移動" aria-describedby="lc-view-note"></canvas>
+      </div>
+      <p id="lc-view-note" class="lc-muted"></p>
+      <div id="lc-errors" class="lc-check" role="status"></div>
+      <div class="lc-row"><button type="button" id="lc-generate" class="primary">確認排版・看成品</button></div>
+      <p id="lc-status" aria-live="polite"></p>
+      <label id="lc-confirm-wrap" class="lc-confirm" hidden><input type="checkbox" id="lc-confirm">我已確認圖片、實際尺寸、底圖裁切與成品預覽，並了解製作前仍須審稿。</label>
+    </section>
+    <section id="lc-object-tools" class="lc-panel" aria-labelledby="lc-object-tools-title">
+      <h3 id="lc-object-tools-title">貼紙物件</h3>
+      <div class="lc-split">
+        <div>
+          <div id="lc-items" class="lc-items" aria-label="貼紙物件清單"></div>
+          <button type="button" id="lc-arrange">自動整理位置</button>
+        </div>
+        <div id="lc-properties" hidden>
+          <strong>選取圖片</strong>
+          <label class="lc-label" for="lc-shape">這張圖片的形狀</label>
+          <select id="lc-shape" aria-label="選取圖片的形狀"><option value="rectangle">矩形</option><option value="circle">圓形</option><option value="custom">客製形狀</option></select>
+          <div class="lc-fields">${field('<span id="lc-width-caption">圖片寬（cm）</span>','lc-width',2.5,.1,1.5)}${field('高（cm）','lc-height',2.5,.1,1.5)}${field('旋轉（度）','lc-angle',0,1)}${field('中心 X（cm）','lc-x',3,.1)}${field('中心 Y（cm）','lc-y',3,.1)}</div>
+          <p id="lc-resize-note" class="lc-muted"></p><p id="lc-item-note" class="lc-muted"></p>
+          <div class="lc-row"><button type="button" id="lc-duplicate">複製</button><button type="button" id="lc-remove">刪除圖片</button></div>
+        </div>
+      </div>
+    </section>
+  </div>`;
   $('controls').before(root);canvas=$('lc-canvas');list=$('lc-items');status=$('lc-status');confirmed=$('lc-confirm');
   const itemEditButton=document.createElement('button');itemEditButton.type='button';itemEditButton.id='lc-edit-artwork';itemEditButton.textContent='編輯單張圖案';
   $('lc-item-note').after(itemEditButton);
