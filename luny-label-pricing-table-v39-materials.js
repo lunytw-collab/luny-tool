@@ -1382,6 +1382,19 @@
   pricingMap = applyPreviousV38SmallQuantityRules(pricingMap);
   pricingMap = applySmallQuantityMarketRules(pricingMap);
 
+  // 100 張的低模數加價在既有校價後套用，低殘膠材質沿用加價後的對應價表。
+  Object.keys(pricingMap).forEach(function (materialKey) {
+    var materialPricing = pricingMap[materialKey];
+    Object.keys(materialPricing).forEach(function (finishKey) {
+      materialPricing[finishKey].forEach(function (item) {
+        var moduleNumber = getSmallQuantityRuleModule(item.module);
+        if (moduleNumber >= 1 && moduleNumber <= 8 && item.price[100] > 0) {
+          item.price[100] += moduleNumber === 1 ? 150 : 100;
+        }
+      });
+    });
+  });
+
   // 完全比照對應材質，避免後續校價造成低殘膠版本與原材質不同步。
   pricingMap.lowResidueArtpaper = cloneMaterialPricing(pricingMap.artpaper);
   pricingMap.lowResiduePearlescent = cloneMaterialPricing(pricingMap.normalPearlescent);
