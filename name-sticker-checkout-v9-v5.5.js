@@ -873,10 +873,15 @@
 
     list.innerHTML = groups.filter(g=>g.items.length).map(group=>{
       const isNameGroup = !!group.stickerType;
-      const target = isNameGroup ? getPlanTotal(group.stickerType) : 0;
-      const groupHeader = isNameGroup
-        ? `${group.name}｜目前 ${group.items.length} / ${target} 款｜套組 ${getPackagePlanText(group.stickerType)}｜總價 NT$ ${money(getPackageTotalPrice(group.stickerType))}`
-        : group.name;
+      let groupHeader = group.name;
+      if(isNameGroup){
+        const placement = getPackagePlacement(group.stickerType, group.items.length);
+        const plan = getPackagePlan(group.stickerType).slice(0, placement.packageIndex);
+        const target = placement.packageStart + placement.packageCount;
+        const planText = plan.map(count=>`${count} 入`).join("＋");
+        const planPrice = plan.reduce((sum, count)=>sum + getPackagePrice(group.stickerType, count), 0);
+        groupHeader = `${group.name}｜目前 ${group.items.length} / ${target} 款｜套組 ${planText}｜總價 NT$ ${money(planPrice)}`;
+      }
       return `
         <div class="checkout-product-group">
           <div class="checkout-product-title">${escapeHtml(groupHeader)}</div>
@@ -977,11 +982,10 @@
 
   function getIncompleteNamePackages(items){
     const all = Array.isArray(items) ? items : loadAllItems();
-    return TYPE_ORDER.map(type=>{
-      const count = getNameItemsByType(type, all).length;
-      const target = targetCounts[type];
-      return {type,count,target,cfg:getTypeConfig(type)};
-    }).filter(row=>row.count > 0 && row.count !== row.target);
+    return TYPE_ORDER.map(type=>({
+      cfg:getTypeConfig(type),
+      ...getPackageState(type, all)
+    })).filter(group=>!group.complete && group.savedInPackage > 0);
   }
 
   updateOrderButtonState = function(){
@@ -994,7 +998,7 @@
       : !all.length
         ? "請先加入至少一款設計"
         : incompleteGroups.length
-          ? incompleteGroups.map(row=>`${row.cfg.name}尚未完成：目前 ${row.count} / ${row.target} 款`).join("；")
+          ? incompleteGroups.map(group=>`${group.cfg.name}第 ${group.packageIndex} 組尚未完成：目前 ${group.savedInPackage} / ${group.packageCount} 款`).join("；")
           : "";
     if(typeof setOrderButtonLocked === "function"){
       setOrderButtonLocked(shouldLock, reason);
@@ -1044,7 +1048,7 @@
     const all = loadAllItems();
     const incompleteGroups = getIncompleteNamePackages(all);
     if(incompleteGroups.length){
-      const detail = incompleteGroups.map(row=>`${row.cfg.name}選擇 ${row.target} 款，目前完成 ${row.count} 款`).join("；");
+      const detail = incompleteGroups.map(group=>`${group.cfg.name}第 ${group.packageIndex} 組選擇 ${group.packageCount} 款，目前完成 ${group.savedInPackage} 款`).join("；");
       alert(`${detail}。兩種貼紙款式分開計算優惠，請完成剩餘款式，或調整各自方案後再結帳。`);
       updateNameCheckoutUI();
       return;
@@ -1173,7 +1177,9 @@
     if(progressEl){
       progressEl.textContent = packageState.complete
         ? `${cfg.name}已完成 ${nameCount} 款；如需追加，請重新選擇 1、2 或 4 入`
-        : `${cfg.name}第 ${packageState.packageIndex} 組已加入 ${packageState.savedInPackage} / ${selectedPackageCount} 款，尚需 ${selectedPackageCount - packageState.savedInPackage} 款（累計 ${nameCount} / ${targetCount} 款）`;
+        : packageState.packageStart > 0 && packageState.savedInPackage === 0
+          ? `${cfg.name}已完成 ${nameCount} 款；第 ${packageState.packageIndex} 組尚未加入清單`
+          : `${cfg.name}第 ${packageState.packageIndex} 組已加入 ${packageState.savedInPackage} / ${selectedPackageCount} 款，尚需 ${selectedPackageCount - packageState.savedInPackage} 款（累計 ${nameCount} / ${targetCount} 款）`;
     }
     if(typeProgressEl){
       const rows = TYPE_ORDER.map(type=>{
