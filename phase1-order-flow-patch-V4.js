@@ -584,7 +584,15 @@ Does NOT change preview, print/cut, pricing, product, or production rules.
   }
 
   function installLabelDesignRetry(){
-    return wrapFunction("postJsonToGASWithRetry", original => function(url, body, options){
+    wrapFunction("setSaveStatus", original => function(message){
+      const trace = window.__LUNY_ACTIVE_SAVE_TIMING__;
+      if (trace && trace.labelWriteBusy && typeof message === "string" &&
+          message.startsWith("儲存未完成，請確認網路")){
+        return original.call(this, "伺服器忙碌，尚未確認加入清單。請保留此頁及原設計，稍後再按一次「加入結帳清單」。");
+      }
+      return original.apply(this, arguments);
+    });
+    return wrapFunction("postJsonToGASWithRetry", original => async function(url, body, options){
       if (!hasLabelDesignRetry() || !body || body.type !== "design" ||
           !body.designId || !options || typeof options.validateSuccess !== "function" ||
           !Array.isArray(options.timeoutMsByAttempt) ||
@@ -593,11 +601,51 @@ Does NOT change preview, print/cut, pricing, product, or production rules.
       }
       // Allow a slow write to finish before sending more traffic to Apps Script.
       // Keep the original validator and retry the same metadata, never the files.
-      return original.call(this, url, body, Object.assign({}, options, {
+      const started = Date.now();
+      const trace = window.__LUNY_ACTIVE_SAVE_TIMING__;
+      function noteBusy(response, attempt){
+        if (!response || response.ok || response.code !== "WRITE_BUSY") return false;
+        const scope = String(response.scope || "");
+        const lock = scope === "design_drafts_append" ? "append" :
+          /^design_[0-9a-f]{40}$/.test(scope) ? "design" : "unknown";
+        if (trace && typeof window.markLunySaveTiming_ === "function"){
+          window.markLunySaveTiming_(trace, "label_write_busy", {attempt, lock});
+        }
+        return true;
+      }
+      let result = await original.call(this, url, body, Object.assign({}, options, {
         attempts: 3,
         timeoutMsByAttempt: [25000, 15000, 25000],
-        delays: [0, 1500, 4000]
+        delays: [0, 1500, 4000],
+        onRetry(attempt, wait, response, error){
+          noteBusy(response, attempt - 1);
+          if (options.onRetry) options.onRetry(attempt, wait, response, error);
+        }
       }));
+      // A busy response is not a network error. Space out metadata-only
+      // checks across the server's 60s design lease. No extra upload.
+      let attempt = 3;
+      while (noteBusy(result, attempt)){
+        const wait = Math.max(attempt === 3 ? 12000 : 22000, Number(result.retryAfterMs) || 0)
+          + Math.floor(Math.random() * 1000);
+        const deadline = started + 95000;
+        if (attempt >= 5 || result.retryable === false || Date.now() + wait + 5000 > deadline) break;
+        if (typeof window.setSaveProgress === "function"){
+          window.setSaveProgress(94, "伺服器忙碌，正在確認原設計，請勿關閉頁面。");
+        }
+        await new Promise(resolve => setTimeout(resolve, wait));
+        const remaining = deadline - Date.now();
+        if (remaining < 5000) break;
+        attempt++;
+        result = await original.call(this, url, body, Object.assign({}, options, {
+          attempts: 1, timeoutMsByAttempt: [Math.min(20000, remaining)]
+        }));
+        if (trace) trace.gasAttempts = attempt;
+      }
+      if (trace && result && !result.ok && result.code === "WRITE_BUSY"){
+        trace.labelWriteBusy = true;
+      }
+      return result;
     });
   }
 
