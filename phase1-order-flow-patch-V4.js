@@ -571,6 +571,36 @@ Does NOT change preview, print/cut, pricing, product, or production rules.
     return "d_" + Date.now().toString(36) + "_" + randomPart().slice(0,12);
   }
 
+  // Limit the change to the label editor. Its order flow already keys
+  // retries by file + quote fingerprint in this tab. Do not override its ID
+  // generator using an unrelated tab's localStorage value.
+  function hasLabelDesignRetry(){
+    return /^\/label-stickers\/?$/.test(location.pathname) &&
+      window.LUNY_PRODUCT_TYPE === "LABEL" &&
+      typeof window.getIdempotentDesignId === "function" &&
+      typeof window.makeDesignFingerprint === "function" &&
+      typeof window.validateDesignSaveResponse_ === "function" &&
+      typeof window.postJsonToGASWithRetry === "function";
+  }
+
+  function installLabelDesignRetry(){
+    return wrapFunction("postJsonToGASWithRetry", original => function(url, body, options){
+      if (!hasLabelDesignRetry() || !body || body.type !== "design" ||
+          !body.designId || !options || typeof options.validateSuccess !== "function" ||
+          !Array.isArray(options.timeoutMsByAttempt) ||
+          options.timeoutMsByAttempt.join(",") !== "9000,3500,3500,5000"){
+        return original.apply(this, arguments);
+      }
+      // Allow a slow write to finish before sending more traffic to Apps Script.
+      // Keep the original validator and retry the same metadata, never the files.
+      return original.call(this, url, body, Object.assign({}, options, {
+        attempts: 3,
+        timeoutMsByAttempt: [25000, 15000, 25000],
+        delays: [0, 1500, 4000]
+      }));
+    });
+  }
+
   function installStableDesignRetry(){
     const originalSave = window.saveDesignToGAS;
     if (
@@ -813,7 +843,8 @@ Does NOT change preview, print/cut, pricing, product, or production rules.
     installPersistPayloadWrapper();
     installCheckoutStartedWrapper();
     installStripWrapper();
-    installStableDesignRetry();
+    if (hasLabelDesignRetry()) installLabelDesignRetry();
+    else installStableDesignRetry();
     installConfirmPageCapture();
   }
 
