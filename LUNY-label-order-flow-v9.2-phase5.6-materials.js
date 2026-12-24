@@ -870,10 +870,30 @@ const json=await res.json();
 if(!json||!json.ok){throw new Error((json&&json.error)?json.error:"取得雲端上傳網址失敗");}
 return json;
 }
+// Non-authoritative hints. Never grant reprint eligibility from client fields.
+async function lunyUploadDigest52(blob,role){
+  try{
+    if(!["print","cut"].includes(role)||!blob||!blob.size||blob.size>45000000||!window.crypto?.subtle)return "";
+    const hash=await window.crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+    return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("");
+  }catch(_){return "";}
+}
+function lunyQuoteWithUpload52(quote,uploads){
+  try{
+    const hints={v:1};
+    for(const role of ["print","cut"]){
+      const item=uploads[role];
+      if(!item||item.assetType!==role||typeof item.uploadDigest!=="string"||!/^[a-f0-9]{64}$/.test(item.uploadDigest))return quote;
+      hints[role]={sha256:item.uploadDigest,generation:item.generation||"",size:item.sizeBytes};
+    }
+    return {...quote,lunyUploadHints52:hints};
+  }catch(_){return quote;}
+}
 async function uploadBlobToSignedUrl(uploadUrl,blob,contentType){
 const res=await fetch(uploadUrl,{method:"PUT",headers:{"Content-Type":contentType||blob.type||"image/png"},body:blob});
 if(!res.ok){throw new Error(`上傳雲端失敗：HTTP ${res.status}`);}
-return true;
+const version=res.headers && res.headers.get('x-goog-generation');
+return typeof version==='string'&&/^[1-9][0-9]{0,18}$/.test(version)&&(version.length<19||version<='9223372036854775807')?version:'';
 }
 async function uploadBlobAssetToCloud(args){
 const designId=args&&args.designId;
@@ -901,9 +921,11 @@ try{
   throw err;
 }
 console.log(`[LUNY] 準備上傳 ${assetType}`,{sizeKB:Math.round(blob.size/1024),contentType,objectName:signed.objectName});
+const digestPromise=lunyUploadDigest52(blob,assetType);
+let generation='';
 const uploadStartedMs=lunyTimingNow_();
 try{
-  await uploadBlobToSignedUrl(signed.uploadUrl,blob,contentType);
+  generation=await uploadBlobToSignedUrl(signed.uploadUrl,blob,contentType);
   markLunySaveTiming_(timingTrace,`upload_${assetType}_complete`,{
     durationMs:lunyRoundMs_(lunyTimingNow_()-uploadStartedMs),
     sizeBytes:Number(blob.size||0)
@@ -919,6 +941,8 @@ try{
 const publicUrl=signed.publicUrl||buildPublicGcsUrlFromSigned_(signed);
 return {
   assetType,
+  generation,
+  uploadDigest:await digestPromise,
   objectName:signed.objectName||"",
   fileUrl:publicUrl||signed.fileUrl||"",
   gsUrl:signed.fileUrl||"",
@@ -1308,6 +1332,8 @@ previewFileUrl:a.preview?.fileUrl||"",
 previewContentType:a.preview?.contentType||"",
 previewSizeBytes:a.preview?.sizeBytes||0,
 printObjectName:a.print?.objectName||"",
+printGeneration:a.print?.generation||"",
+cutGeneration:a.cut?.generation||"",
 printFileUrl:a.print?.fileUrl||"",
 printContentType:a.print?.contentType||"",
 printSizeBytes:a.print?.sizeBytes||0,
@@ -2153,7 +2179,7 @@ async function saveDesignToGAS(){
       savedAt:new Date().toISOString(),
       productCode:payload.productCode||window.currentProductName||"",
       productType:getLunyProductType(),
-      quote:payload.quote||{},
+      quote:lunyQuoteWithUpload52(payload.quote||{},uploadedAssets),
       page:payload.page||{href:location.href,path:location.pathname,title:document.title},
       assets,
       assetStatus:"done",
