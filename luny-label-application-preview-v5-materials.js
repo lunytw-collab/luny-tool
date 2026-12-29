@@ -1,4 +1,4 @@
-/* LUNY label application preview v5.0.0-materials | package + finished preview | 2026-09-08 */
+/* LUNY label application preview v5.1.0 | package + finished preview | 2026-12-29 */
 
 (function installLunyApplicationPreviewStyles(){
 
@@ -340,7 +340,7 @@
     },
     custom:{name:"我的實品照片",src:"",x:50,y:50,size:28}
   };
-  var state={scene:"pouch",stickerUrl:"",customUrl:"",applied:false,dragging:false,pointerId:null,startX:0,startY:0,originX:0,originY:0};
+  var state={scene:"pouch",customUrl:"",dragging:false,pointerId:null,startX:0,startY:0,originX:0,originY:0};
 
   function clamp(value,min,max){return Math.max(min,Math.min(max,value));}
   function getScene(){return DEFAULT_SCENES[state.scene]||DEFAULT_SCENES.pouch;}
@@ -348,15 +348,7 @@
     var input=document.getElementById("imgFile");
     return input&&input.files&&input.files[0]?input.files[0]:null;
   }
-  function getSizeRatio(){
-    var width=Number((document.getElementById("widthCm")||{}).value)||5;
-    var height=Number((document.getElementById("heightCm")||{}).value)||5;
-    return clamp(width/Math.max(.1,height),.18,5.5);
-  }
-  function getShape(){
-    var shape=document.getElementById("shape");
-    return shape&&shape.value?shape.value:"roundrect";
-  }
+
   function revoke(url){if(url){try{URL.revokeObjectURL(url);}catch(e){}}}
 
   function build(){
@@ -421,9 +413,7 @@
     var sticker=root.querySelector(".luny-apply-sticker");
     sticker.style.setProperty("--luny-apply-x",scene.x+"%");
     sticker.style.setProperty("--luny-apply-y",scene.y+"%");
-    sticker.style.setProperty("--luny-apply-size",scene.size+"%");
-    sticker.style.setProperty("--luny-sticker-ratio",String(getSizeRatio()));
-    sticker.dataset.shape=getShape();
+    // Physical sizing is independent of drag position and scene defaults.
   }
 
   function updateCompleteButton(root){
@@ -448,17 +438,6 @@
     }
   }
 
-  function enterPackageMode(root){
-    var editor=root.closest(".editor-card");
-    var saveButton=document.getElementById("saveDesignBtn");
-    root.hidden=false;
-    if(editor) editor.classList.add("luny-package-mode");
-    setEditorHeading(editor,true);
-    if(saveButton) saveButton.textContent="加入結帳清單";
-    window.setTimeout(function(){
-      if(typeof window.LUNY_alignApplicationPreviewToCanvas==="function") window.LUNY_alignApplicationPreviewToCanvas(root);
-    },30);
-  }
 
   function exitPackageMode(root){
     var editor=root.closest(".editor-card");
@@ -470,9 +449,7 @@
   function clearAppliedSticker(root){
     var art=root.querySelector(".luny-apply-art");
     var stage=root.querySelector(".luny-apply-stage");
-    revoke(state.stickerUrl);
-    state.stickerUrl="";
-    state.applied=false;
+    root.dispatchEvent(new Event("luny:clearPackagePreview"));
     art.removeAttribute("src");
     stage.classList.remove("has-sticker");
     exitPackageMode(root);
@@ -480,21 +457,6 @@
     updateCompleteButton(root);
   }
 
-  function applyStickerToPackage(root){
-    var file=getStickerFile();
-    var art=root.querySelector(".luny-apply-art");
-    var stage=root.querySelector(".luny-apply-stage");
-    if(!file){
-      clearAppliedSticker(root);
-      return;
-    }
-    revoke(state.stickerUrl);
-    state.stickerUrl=URL.createObjectURL(file);
-    art.src=state.stickerUrl;
-    art.onload=function(){state.applied=true;stage.classList.add("has-sticker");updatePlacement(root);enterPackageMode(root);};
-    art.onerror=function(){clearAppliedSticker(root);};
-    updatePlacement(root);
-  }
 
   function chooseScene(root,sceneName){
     if(sceneName==="custom"&&!DEFAULT_SCENES.custom.src) return;
@@ -529,13 +491,12 @@
     size.addEventListener("input",function(){getScene().size=clamp(Number(size.value)||28,12,62);updatePlacement(root);});
     root.querySelector(".luny-apply-reset").addEventListener("click",function(){resetPlacement(root);});
     root.querySelector(".luny-apply-back").addEventListener("click",function(){exitPackageMode(root);});
-    var completeButton=document.getElementById("lunyCompletePreviewBtn");
-    if(completeButton) completeButton.addEventListener("click",function(){applyStickerToPackage(root);});
+
 
     var sticker=root.querySelector(".luny-apply-sticker");
     var stage=root.querySelector(".luny-apply-stage");
     sticker.addEventListener("pointerdown",function(event){
-      if(!state.applied||!getStickerFile()) return;
+      if(!stage.classList.contains("has-sticker")||!getStickerFile()) return;
       state.dragging=true;state.pointerId=event.pointerId;state.startX=event.clientX;state.startY=event.clientY;state.originX=getScene().x;state.originY=getScene().y;
       try{sticker.setPointerCapture(event.pointerId);}catch(e){}
       event.preventDefault();
@@ -566,14 +527,14 @@
     });
 
     var imgInput=document.getElementById("imgFile");
-    if(imgInput) imgInput.addEventListener("change",function(){window.setTimeout(function(){clearAppliedSticker(root);},80);});
+    if(imgInput) imgInput.addEventListener("change",function(){clearAppliedSticker(root);});
     ["shape","widthCm","heightCm","customLongSideCm"].forEach(function(id){
       var el=document.getElementById(id);
       if(!el) return;
-      el.addEventListener("input",function(){if(state.applied) clearAppliedSticker(root);else updatePlacement(root);});
-      el.addEventListener("change",function(){if(state.applied) clearAppliedSticker(root);else updatePlacement(root);});
+      el.addEventListener("input",function(){clearAppliedSticker(root);});
+      el.addEventListener("change",function(){clearAppliedSticker(root);});
     });
-    window.addEventListener("beforeunload",function(){revoke(state.stickerUrl);revoke(state.customUrl);});
+    window.addEventListener("beforeunload",function(){revoke(state.customUrl);});
   }
 
   function init(){build();}
@@ -589,11 +550,12 @@
 
   var sceneScale={
     pouch:{referenceWidthCm:16,surfaceWidthPct:57,label:"牛皮夾鏈袋正面"},
-    box:{referenceWidthCm:20,surfaceWidthPct:62,label:"白色包裝盒正面"},
+    // Flat panel between the two folds of the 1402 × 1122 box photo.
+    box:{referenceWidthCm:20,surfaceWidthPct:77,label:"白色包裝盒正面"},
     custom:{referenceWidthCm:20,surfaceWidthPct:100,label:"照片畫面橫向"}
   };
   var shapeNames={circle:"圓形",roundrect:"矩形",ellipse:"橢圓形",arch:"拱門形",custom:"客製形狀"};
-  var renderedDataUrl="";
+  var renderedDataUrl="", designSequence=0;
 
   function clamp(value,min,max){return Math.max(min,Math.min(max,value));}
   function numberText(value){
@@ -625,14 +587,13 @@
     var stage=root.querySelector(".luny-apply-stage");
     return stage&&sceneScale[stage.dataset.scene]?stage.dataset.scene:"pouch";
   }
-  function getCustomImageWidthPct(root){
+  function getContainedImageWidthPct(root){
     var image=root.querySelector(".luny-apply-object");
     var stage=root.querySelector(".luny-apply-stage");
     if(!image||!stage||!image.naturalWidth||!image.naturalHeight) return 100;
-    var rect=stage.getBoundingClientRect();
-    var stageRatio=Math.max(.1,rect.width/Math.max(1,rect.height));
-    var imageRatio=image.naturalWidth/image.naturalHeight;
-    return imageRatio<stageRatio?clamp(imageRatio/stageRatio*100,5,100):100;
+    var w=image.clientWidth,h=image.clientHeight;
+    if(!w||!h) return 100;
+    return Math.min(1,(image.naturalWidth/image.naturalHeight)*h/w)*100;
   }
   function getCustomCutPolygon(){
     var data=null;
@@ -642,9 +603,7 @@
     }catch(e){data=null;}
     var points=data&&data.pointsByOffset&&(data.pointsByOffset[2]||data.pointsByOffset[0]);
     if(!points||points.length<3) return "";
-    var step=Math.max(1,Math.ceil(points.length/180));
-    var sampled=points.filter(function(_,index){return index%step===0;});
-    return "polygon("+sampled.map(function(point){
+    return "polygon("+points.map(function(point){
       return (clamp(Number(point.x)||0,0,1)*100).toFixed(3)+"% "+(clamp(Number(point.y)||0,0,1)*100).toFixed(3)+"%";
     }).join(",")+")";
   }
@@ -665,8 +624,7 @@
   function getClipPath(shape,size){
     if(shape==="circle"||shape==="ellipse") return "ellipse(50% 50% at 50% 50%)";
     if(shape==="roundrect"){
-      var radiusPct=clamp(.1/Math.max(.1,Math.min(size.widthCm,size.heightCm))*100,.25,50);
-      return "inset(0 round "+radiusPct.toFixed(3)+"%)";
+      return "inset(0 round "+(10/size.widthCm)+"% / "+(10/size.heightCm)+"%)";
     }
     if(shape==="arch") return getArchPolygon(size);
     if(shape==="custom") return getCustomCutPolygon();
@@ -702,10 +660,12 @@
     var shape=getShape();
     var sticker=root.querySelector(".luny-apply-sticker");
     if(!sticker) return;
-    var surfacePct=scene==="custom"?getCustomImageWidthPct(root):config.surfaceWidthPct;
-    var widthPct=clamp(size.widthCm/Math.max(1,config.referenceWidthCm)*surfacePct,1,180);
+    var surfacePct=getContainedImageWidthPct(root)*config.surfaceWidthPct/100;
+    var widthPct=size.widthCm/config.referenceWidthCm*surfacePct;
     sticker.style.setProperty("--luny-apply-size",widthPct.toFixed(4)+"%");
-    sticker.style.setProperty("--luny-sticker-ratio",String(clamp(size.widthCm/Math.max(.1,size.heightCm),.05,20)));
+    sticker.style.setProperty("--luny-sticker-ratio",String(size.widthCm/size.heightCm));
+    var corners=shape==="arch"?"0 0 "+(10/size.widthCm)+"% "+(10/size.widthCm)+"% / 0 0 "+(10/size.heightCm)+"% "+(10/size.heightCm)+"%":"0";
+    sticker.style.setProperty("border-radius",corners,"important");
     sticker.dataset.shape=shape;
     var clip=getClipPath(shape,size);
     sticker.style.clipPath=clip||"inset(0)";
@@ -719,95 +679,27 @@
     if(calibrationLabel) calibrationLabel.textContent=scene==="custom"?"照片橫向實際寬度":"包裝正面寬度";
     if(calibrationInput&&syncInput!==false) calibrationInput.value=numberText(config.referenceWidthCm);
   }
+  // The editor's clean canvas includes 2 mm of bleed on every side.
+  // Crop once in artwork coordinates, before simulating the material.
+  function capturePackageDesign(){
+    if(typeof window.LUNY_renderCleanPreviewCanvas!=="function") throw new Error("成品預覽尚未載入");
+    var source=window.LUNY_renderCleanPreviewCanvas();
+    if(!source||!source.width||!source.height) throw new Error("成品預覽尚未完成");
+    var size=getActualSize(), bleedCm=.2;
+    var w=source.width*size.widthCm/(size.widthCm+2*bleedCm);
+    var h=source.height*size.heightCm/(size.heightCm+2*bleedCm);
+    var scale=Math.min(1,1200/Math.max(w,h));
+    var out=document.createElement("canvas");
+    out.width=Math.max(1,Math.round(w*scale));
+    out.height=Math.max(1,Math.round(h*scale));
+    var ctx=out.getContext("2d",{alpha:true});
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(source,(source.width-w)/2,(source.height-h)/2,w,h,0,0,out.width,out.height);
+    return out.toDataURL("image/png");
+  }
   function captureRenderedDesign(){
-    try{
-      var originalTrigger=document.getElementById("downloadOriginal");
-      if(originalTrigger){
-        var nativeAnchorClick=HTMLAnchorElement.prototype.click;
-        var nativeCanvasToDataUrl=HTMLCanvasElement.prototype.toDataURL;
-        var nativeConfirm=window.confirm;
-        var capturedOriginal="";
-        HTMLAnchorElement.prototype.click=function(){
-          var href=String(this.href||"");
-          if(/^data:image\/png/i.test(href)){capturedOriginal=href;return;}
-          return nativeAnchorClick.call(this);
-        };
-        HTMLCanvasElement.prototype.toDataURL=function(type,quality){
-          var longest=Math.max(this.width||0,this.height||0);
-          if(this.id!=="canvasGuides"&&longest>1200){
-            var ratio=1200/longest;
-            var compact=document.createElement("canvas");
-            compact.width=Math.max(1,Math.round(this.width*ratio));
-            compact.height=Math.max(1,Math.round(this.height*ratio));
-            var compactContext=compact.getContext("2d",{alpha:true});
-            compactContext.imageSmoothingEnabled=true;
-            compactContext.imageSmoothingQuality="high";
-            compactContext.drawImage(this,0,0,compact.width,compact.height);
-            return nativeCanvasToDataUrl.call(compact,type||"image/png",quality);
-          }
-          return nativeCanvasToDataUrl.call(this,type,quality);
-        };
-        window.confirm=function(){return true;};
-        try{originalTrigger.click();}finally{
-          HTMLAnchorElement.prototype.click=nativeAnchorClick;
-          HTMLCanvasElement.prototype.toDataURL=nativeCanvasToDataUrl;
-          window.confirm=nativeConfirm;
-        }
-        if(capturedOriginal) return capturedOriginal;
-      }
-    }catch(cleanExportError){}
-    try{
-      var guideCanvas=document.getElementById("canvasGuides");
-      if(guideCanvas&&guideCanvas.width&&guideCanvas.height){
-        var finishedSize=getActualSize();
-        var finishedRatio=clamp(finishedSize.widthCm/Math.max(.1,finishedSize.heightCm),.05,20);
-        var cleanInset=Math.max(2,Math.min(guideCanvas.width,guideCanvas.height)*.125);
-        var cleanWidth=Math.max(1,guideCanvas.width-cleanInset*2);
-        var cleanHeight=Math.max(1,guideCanvas.height-cleanInset*2);
-        var sourceX=cleanInset,sourceY=cleanInset,sourceWidth=cleanWidth,sourceHeight=cleanHeight;
-        if(finishedRatio>=1){sourceHeight=cleanWidth/finishedRatio;sourceY=(guideCanvas.height-sourceHeight)/2;}
-        else{sourceWidth=cleanHeight*finishedRatio;sourceX=(guideCanvas.width-sourceWidth)/2;}
-        var outputScale=Math.min(1,1200/Math.max(sourceWidth,sourceHeight));
-        var guidePreview=document.createElement("canvas");
-        guidePreview.width=Math.max(1,Math.round(sourceWidth*outputScale));
-        guidePreview.height=Math.max(1,Math.round(sourceHeight*outputScale));
-        var guideContext=guidePreview.getContext("2d",{alpha:true});
-        guideContext.imageSmoothingEnabled=true;
-        guideContext.imageSmoothingQuality="high";
-        guideContext.drawImage(guideCanvas,sourceX,sourceY,sourceWidth,sourceHeight,0,0,guidePreview.width,guidePreview.height);
-        return guidePreview.toDataURL("image/png");
-      }
-      if(typeof window.renderExportCanvas==="function"){
-        var canvas=window.renderExportCanvas(false,true);
-        if(canvas&&canvas.width&&canvas.height){
-          var longest=Math.max(canvas.width,canvas.height);
-          if(longest>1200){
-            var ratio=1200/longest;
-            var preview=document.createElement("canvas");
-            preview.width=Math.max(1,Math.round(canvas.width*ratio));
-            preview.height=Math.max(1,Math.round(canvas.height*ratio));
-            var context=preview.getContext("2d",{alpha:true});
-            context.imageSmoothingEnabled=true;
-            context.imageSmoothingQuality="high";
-            context.drawImage(canvas,0,0,preview.width,preview.height);
-            return preview.toDataURL("image/png");
-          }
-          return canvas.toDataURL("image/png");
-        }
-      }
-    }catch(e){}
-    var trigger=document.getElementById("downloadOriginal");
-    if(!trigger) throw new Error("找不到成品輸出功能");
-    var nativeClick=HTMLAnchorElement.prototype.click;
-    var captured="";
-    HTMLAnchorElement.prototype.click=function(){
-      var href=String(this.href||"");
-      if(/^data:image\/png/i.test(href)){captured=href;return;}
-      return nativeClick.call(this);
-    };
-    try{trigger.click();}finally{HTMLAnchorElement.prototype.click=nativeClick;}
-    if(!captured) throw new Error("尚未完成貼紙成品輸出");
-    return captured;
+    return window.LUNY_captureCleanPreviewDataUrl(1200);
   }
   var materialNames={
     artpaper:"白底銅板貼紙",
@@ -932,12 +824,9 @@
     });
   }
   function setArtworkSource(art,source){
-    return new Promise(function(resolve,reject){
-      if(art.src===source&&art.complete&&art.naturalWidth){resolve();return;}
-      art.addEventListener("load",function(){resolve();},{once:true});
-      art.addEventListener("error",function(){reject(new Error("材質預覽套用失敗"));},{once:true});
-      art.src=source;
-    });
+    if(art.src===source&&art.complete&&art.naturalWidth) return Promise.resolve();
+    art.src=source;
+    return art.decode();
   }
   function applyMaterialPreview(root,source){
     var material=getMaterial();
@@ -952,10 +841,14 @@
       ?applyMetallicEffect(source,material)
       :(noWhiteInkMaterials[material]?removeWhiteInk(source,material):Promise.resolve(source));
     return result.then(function(materialSource){
-      if(sequence!==materialRenderSequence) return;
+      if(sequence!==materialRenderSequence) return false;
+      // The 1SHOP range observer only trims legacy, bleed-inclusive images.
+      art.dataset.source="cutline-design";
+      art.dataset.lunyFinishedRange="cutline";
       return setArtworkSource(art,materialSource).then(function(){
-        art.dataset.source="rendered-final-design";
+        if(sequence!==materialRenderSequence) return false;
         art.dataset.material=material;
+        return true;
       });
     });
   }
@@ -973,39 +866,39 @@
     if(save) save.textContent="加入結帳清單";
     window.setTimeout(function(){if(typeof window.LUNY_alignApplicationPreviewToCanvas==="function") window.LUNY_alignApplicationPreviewToCanvas(root);},40);
   }
-  function applyFinishedDesign(root,button){
+  async function applyFinishedDesign(root,button){
     var file=document.getElementById("imgFile");
     if(!file||!file.files||!file.files[0]) return;
+    var sequence=++designSequence;
+    var stage=root.querySelector(".luny-apply-stage");
     var sticker=root.querySelector(".luny-apply-sticker");
-    if(sticker) sticker.style.visibility="hidden";
+    stage.classList.remove("has-sticker");
+    sticker.style.visibility="hidden";
     button.disabled=true;
     button.textContent="正在產生成品實貼效果…";
-    window.setTimeout(function(){
-      try{
-        renderedDataUrl=captureRenderedDesign();
-        var stage=root.querySelector(".luny-apply-stage");
-        applyMaterialPreview(root,renderedDataUrl).then(function(){
-          if(sticker) sticker.style.visibility="visible";
-          stage.classList.add("has-sticker");
-          syncPhysicalPreview(root,true);
-          enterPackageMode(root);
-          button.disabled=false;
-          button.textContent="看實貼效果";
-        }).catch(function(error){
-          console.error("[LUNY] 實貼成品產生失敗：",error);
-          if(sticker) sticker.style.visibility="visible";
-          button.disabled=false;
-          button.textContent="看實貼效果";
-          alert("實貼效果尚未產生完成，請確認貼紙預覽已載入後再試一次。");
-        });
-      }catch(error){
-        console.error("[LUNY] 實貼成品產生失敗：",error);
-        if(sticker) sticker.style.visibility="visible";
+    renderedDataUrl="";
+    try{
+      renderedDataUrl=capturePackageDesign();
+      var material;
+      do{
+        material=getMaterial();
+        if(!await applyMaterialPreview(root,renderedDataUrl)||sequence!==designSequence) return;
+      }while(material!==getMaterial());
+      enterPackageMode(root);
+      syncPhysicalPreview(root,true);
+      stage.classList.add("has-sticker");
+      sticker.style.visibility="visible";
+    }catch(error){
+      if(sequence!==designSequence) return;
+      renderedDataUrl="";
+      console.error("[LUNY] 實貼成品產生失敗：",error);
+      alert("實貼效果尚未產生完成，請確認貼紙預覽已載入後再試一次。");
+    }finally{
+      if(sequence===designSequence){
         button.disabled=false;
         button.textContent="看實貼效果";
-        alert("實貼效果尚未產生完成，請確認貼紙預覽已載入後再試一次。");
       }
-    },80);
+    }
   }
   function init(){
     var root=document.getElementById("lunyLabelApplicationPreview");
@@ -1018,6 +911,19 @@
     root.dataset.lunyPhysicalBound="1";
     ensureControls(root);
     syncPhysicalPreview(root,true);
+    function cancelRender(){
+      ++designSequence;
+      ++materialRenderSequence;
+      renderedDataUrl="";
+      button.disabled=!getFileReady();
+      button.textContent="看實貼效果";
+    }
+    function getFileReady(){
+      var input=document.getElementById("imgFile");
+      return !!(input&&input.files&&input.files[0]);
+    }
+    root.addEventListener("luny:clearPackagePreview",cancelRender);
+    root.querySelector(".luny-apply-back").addEventListener("click",cancelRender);
     button.addEventListener("click",function(){applyFinishedDesign(root,button);});
     var stage=root.querySelector(".luny-apply-stage");
     if(stage){
@@ -1025,6 +931,7 @@
     }
     var object=root.querySelector(".luny-apply-object");
     if(object) object.addEventListener("load",function(){syncPhysicalPreview(root,true);});
+    if(stage&&window.ResizeObserver) new ResizeObserver(function(){syncPhysicalPreview(root,false);}).observe(stage);
     ["shape","widthCm","heightCm","customLongSideCm","customActualWidthCm","customActualHeightCm"].forEach(function(id){
       var el=document.getElementById(id);
       if(!el) return;
@@ -1036,7 +943,7 @@
       var refreshMaterial=function(){
         var sticker=root.querySelector(".luny-apply-sticker");
         if(sticker) sticker.dataset.material=getMaterial();
-        if(renderedDataUrl) applyMaterialPreview(root,renderedDataUrl).catch(function(error){console.error("[LUNY] 材質預覽更新失敗：",error);});
+        if(renderedDataUrl&&!button.disabled) applyMaterialPreview(root,renderedDataUrl).catch(function(error){console.error("[LUNY] 材質預覽更新失敗：",error);});
       };
       material.addEventListener("input",refreshMaterial);
       material.addEventListener("change",refreshMaterial);
@@ -1049,7 +956,7 @@
     return true;
   }
   window.LUNY_LABEL_MATERIAL_PREVIEW={
-    version:"5.0.0-four-materials-finished-preview",
+    version:"5.1.0-cutline-package-preview",
     getMaterial:getMaterial,
     getMaterialName:function(value){return materialNames[value||getMaterial()]||materialNames.artpaper;},
     isNoWhiteInk:function(value){return !!noWhiteInkMaterials[value||getMaterial()];},
