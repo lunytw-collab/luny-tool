@@ -1,4 +1,4 @@
-/* LUNY label application preview v5.1.0 | package + finished preview | 2026-12-29 */
+/* LUNY label application preview v5.2.0 | package + finished preview | 2026-12-30 */
 
 (function installLunyApplicationPreviewStyles(){
 
@@ -127,8 +127,7 @@
     try{if(typeof window.__lunyGetCustomCutlineInfo==="function") data=window.__lunyGetCustomCutlineInfo();}catch(e){data=null;}
     var points=data&&data.pointsByOffset&&(data.pointsByOffset[2]||data.pointsByOffset[0]);
     if(!points||points.length<3) return "";
-    var step=Math.max(1,Math.ceil(points.length/180));
-    return "polygon("+points.filter(function(_,index){return index%step===0;}).map(function(point){
+    return "polygon("+points.map(function(point){
       return (clamp(Number(point.x)||0,0,1)*100).toFixed(3)+"% "+(clamp(Number(point.y)||0,0,1)*100).toFixed(3)+"%";
     }).join(",")+")";
   }
@@ -144,7 +143,7 @@
   }
   function getClipPath(shape,size){
     if(shape==="circle"||shape==="ellipse") return "ellipse(50% 50% at 50% 50%)";
-    if(shape==="roundrect") return "inset(0 round "+clamp(.1/Math.max(.1,Math.min(size.widthCm,size.heightCm))*100,.25,50).toFixed(3)+"%)";
+    if(shape==="roundrect") return "inset(0 round "+(10/size.widthCm)+"% / "+(10/size.heightCm)+"%)";
     if(shape==="arch") return getArchPolygon(size);
     if(shape==="custom") return getCustomCutPolygon();
     return "inset(0)";
@@ -179,6 +178,7 @@
     sticker.style.setProperty("--luny-finished-width",widthPct.toFixed(3)+"%");
     sticker.style.setProperty("--luny-finished-height",heightPct.toFixed(3)+"%");
     sticker.dataset.shape=shape;
+    sticker.style.borderRadius=shape==="arch"?"0 0 "+(10/size.widthCm)+"% "+(10/size.widthCm)+"% / 0 0 "+(10/size.heightCm)+"% "+(10/size.heightCm)+"%":"0";
     var clip=getClipPath(shape,size)||"inset(0)";
     sticker.style.clipPath=clip;
     sticker.style.webkitClipPath=clip;
@@ -230,7 +230,7 @@
   }
   function renderMaterial(root){
     var api=window.LUNY_LABEL_MATERIAL_PREVIEW;
-    if(!api||typeof api.captureFinalDesign!=="function"||typeof api.renderSource!=="function") return Promise.reject(new Error("材質預覽功能尚未載入"));
+    if(!api||typeof api.captureCutlineDesign!=="function"||typeof api.renderSource!=="function") return Promise.reject(new Error("材質預覽功能尚未載入"));
     var sequence=++renderSequence;
     var material=getMaterial();
     var materialButton=root.querySelector('[data-preview-mode="material"]');
@@ -248,7 +248,7 @@
     setMode(root,"material");
     try{
       if(typeof window.LUNY_clearPreviewSelection==="function") window.LUNY_clearPreviewSelection();
-      latestSource=api.captureFinalDesign();
+      latestSource=api.captureCutlineDesign();
     }catch(error){renderInProgress=false;materialButton.disabled=false;loading.hidden=true;setMode(root,"cutline");return Promise.reject(error);}
     sticker.dataset.material=material;
     applyStickerGeometry(sticker);
@@ -258,6 +258,8 @@
     root.querySelector(".luny-finished-material-name").textContent=api.getMaterialName(material)+"｜"+baseNote;
     return withTimeout(api.renderSource(latestSource,material),15000,"印刷材質處理逾時").then(function(source){
       if(sequence!==renderSequence) return;
+      art.dataset.lunyFinishedRange="cutline";
+      art.dataset.source="cutline-design";
       return setFinishedArtworkSource(art,source);
     }).then(function(){
       if(sequence!==renderSequence) return;
@@ -549,7 +551,8 @@
   window.__LUNY_LABEL_APPLICATION_PREVIEW_PHYSICAL_V2__=true;
 
   var sceneScale={
-    pouch:{referenceWidthCm:16,surfaceWidthPct:57,label:"牛皮夾鏈袋正面"},
+    // The square pouch photo includes side margins. Measure against the rendered image.
+    pouch:{referenceWidthCm:16,surfaceWidthPct:65,label:"牛皮夾鏈袋正面"},
     // Flat panel between the two folds of the 1402 × 1122 box photo.
     box:{referenceWidthCm:20,surfaceWidthPct:77,label:"白色包裝盒正面"},
     custom:{referenceWidthCm:20,surfaceWidthPct:100,label:"照片畫面橫向"}
@@ -593,7 +596,7 @@
     if(!image||!stage||!image.naturalWidth||!image.naturalHeight) return 100;
     var w=image.clientWidth,h=image.clientHeight;
     if(!w||!h) return 100;
-    return Math.min(1,(image.naturalWidth/image.naturalHeight)*h/w)*100;
+    return Math.min(w,(image.naturalWidth/image.naturalHeight)*h)/Math.max(1,stage.clientWidth)*100;
   }
   function getCustomCutPolygon(){
     var data=null;
@@ -664,6 +667,9 @@
     var widthPct=size.widthCm/config.referenceWidthCm*surfacePct;
     sticker.style.setProperty("--luny-apply-size",widthPct.toFixed(4)+"%");
     sticker.style.setProperty("--luny-sticker-ratio",String(size.widthCm/size.heightCm));
+    // Older WebViews lack aspect-ratio. Use the actual image area for both axes.
+    var stage=root.querySelector(".luny-apply-stage");
+    if(stage&&stage.clientWidth&&!(window.CSS&&CSS.supports("aspect-ratio","1 / 1"))) sticker.style.height=(stage.clientWidth*widthPct/100*size.heightCm/size.widthCm)+"px";
     var corners=shape==="arch"?"0 0 "+(10/size.widthCm)+"% "+(10/size.widthCm)+"% / 0 0 "+(10/size.heightCm)+"% "+(10/size.heightCm)+"%":"0";
     sticker.style.setProperty("border-radius",corners,"important");
     sticker.dataset.shape=shape;
@@ -686,8 +692,9 @@
     var source=window.LUNY_renderCleanPreviewCanvas();
     if(!source||!source.width||!source.height) throw new Error("成品預覽尚未完成");
     var size=getActualSize(), bleedCm=.2;
-    var w=source.width*size.widthCm/(size.widthCm+2*bleedCm);
-    var h=source.height*size.heightCm/(size.heightCm+2*bleedCm);
+    var bleedPx=Number(source.__lunyExportPpi)*bleedCm/2.54;
+    var w=bleedPx>0?source.width-2*bleedPx:source.width*size.widthCm/(size.widthCm+2*bleedCm);
+    var h=bleedPx>0?source.height-2*bleedPx:source.height*size.heightCm/(size.heightCm+2*bleedCm);
     var scale=Math.min(1,1200/Math.max(w,h));
     var out=document.createElement("canvas");
     out.width=Math.max(1,Math.round(w*scale));
@@ -757,7 +764,7 @@
       }
       context.putImageData(pixels,0,0);
       var processed=canvas.toDataURL("image/png");
-      materialCache[cacheKey]=processed;
+      materialCache={};materialCache[cacheKey]=processed;
       return processed;
     });
   }
@@ -819,14 +826,14 @@
       }
       context.putImageData(pixels,0,0);
       var processed=canvas.toDataURL("image/png");
-      materialCache[cacheKey]=processed;
+      materialCache={};materialCache[cacheKey]=processed;
       return processed;
     });
   }
   function setArtworkSource(art,source){
     if(art.src===source&&art.complete&&art.naturalWidth) return Promise.resolve();
     art.src=source;
-    return art.decode();
+    return typeof art.decode==="function"?art.decode():loadPreviewImage(source);
   }
   function applyMaterialPreview(root,source){
     var material=getMaterial();
@@ -956,7 +963,7 @@
     return true;
   }
   window.LUNY_LABEL_MATERIAL_PREVIEW={
-    version:"5.1.0-cutline-package-preview",
+    version:"5.2.0-shared-cutline-picker",
     getMaterial:getMaterial,
     getMaterialName:function(value){return materialNames[value||getMaterial()]||materialNames.artpaper;},
     isNoWhiteInk:function(value){return !!noWhiteInkMaterials[value||getMaterial()];},
@@ -967,6 +974,7 @@
       return noWhiteInkMaterials[material]?"無白墨":"白底材質";
     },
     captureFinalDesign:captureRenderedDesign,
+    captureCutlineDesign:capturePackageDesign,
     renderSource:function(source,value){
       var material=value||getMaterial();
       return metallicMaterials[material]
@@ -982,5 +990,251 @@
   if(!init()){
     if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",init);
     window.addEventListener("load",function(){window.setTimeout(init,0);window.setTimeout(init,450);});
+  }
+})();
+
+/* The label editor draws edge ink, safety lines and warnings on its own
+   canvases. Its legacy overlay used the CSS size before the layout settled. */
+(function installLabelPicker(){
+  "use strict";
+  if(!/^\/label-stickers\/?$/.test(location.pathname)) return;
+  var byId=function(id){return document.getElementById(id);};
+  if(byId("lunyPickerStyle"))return;
+  var css=document.createElement("style");
+  css.id="lunyPickerStyle";
+  css.textContent=[
+    "#lunyPreviewCanvasFrame #lunyFullBleedOverlayCanvas{display:none!important}",
+    "#lunyColorToolBody .lp-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:100%}",
+    "#lunyColorToolBody .lp-row label{margin:0!important;cursor:pointer}",
+    "#lunyColorToolBody .lp-sample{display:inline-flex!important;align-items:center;justify-content:center;gap:5px;min-height:40px;background:white;color:#145c50!important;border:1px solid #97b8b0;border-radius:10px;padding:6px 11px;line-height:1.3;font-size:14px;font-weight:700;cursor:pointer}",
+    "#lunyColorDialog,#lunyColorDialog *{box-sizing:border-box;font-family:inherit;letter-spacing:normal}",
+    "#lunyColorDialog{position:fixed;inset:0;margin:auto;z-index:2147483646;border:none;border-radius:18px;width:calc(100vw - 24px);max-width:408px;max-height:92vh;max-height:92dvh;height:fit-content;overflow:auto;overscroll-behavior:contain;padding:18px;background:white;color:#213632;box-shadow:0 10px 42px #102e2930;line-height:1.5;text-align:left;font-size:15px}",
+    "#lunyColorDialog::backdrop{background:rgba(12,34,31,.54)}",
+    "#lunyColorDialog [hidden]{display:none!important}",
+    "#lunyColorDialog .lp-flex{display:flex;align-items:center;gap:10px}",
+    "#lunyColorDialog strong{font-size:19px;font-weight:800;color:#163f37}",
+    "#lunyColorDialog button{appearance:none;display:block;cursor:pointer;flex:1;min-height:44px;font-weight:700;font-size:15px;padding:8px;border:1px solid #d4dfdc;background:#fff;color:#285047;border-radius:10px;line-height:1.4}",
+    "#lunyColorDialog button[aria-pressed=true]{background:#e6f5ef;color:#105345;border-color:#65a899}",
+    "#lunyColorDialog .lp-apply{background:#155d50;color:white;border-color:#155d50}",
+    "#lunyColorDialog .lp-apply:disabled{opacity:.45;cursor:default}",
+    "#lunyColorDialog .lp-pad{position:relative;margin:12px auto;max-width:100%;width:fit-content;background:repeating-conic-gradient(#eee 0% 25%,white 0% 50%) 0 0/16px 16px}",
+    "#lunyColorDialog canvas{display:block!important;width:auto!important;height:auto!important;max-width:100%!important;max-height:35vh!important;max-height:35dvh!important;cursor:crosshair;touch-action:none;user-select:none;-webkit-touch-callout:none;border:none!important;padding:0!important;margin:auto!important}",
+    "#lunyColorDialog .lp-point{position:absolute;width:17px;height:17px;transform:translate(-50%,-50%);border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px #222, inset 0 0 0 1px #222;pointer-events:none}",
+    "#lunyColorDialog input[type=range]{width:100%;margin:0;accent-color:#155d50;display:block;height:30px;appearance:none;-webkit-appearance:none;background:linear-gradient(90deg,red,#ff0,lime,cyan,blue,#f0f,red) center/100% 12px no-repeat}",
+    "#lunyColorDialog input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;background:white;border:2px solid #375349;width:22px;height:22px;border-radius:50%}",
+    "#lunyColorDialog .lp-help{color:#506660;font-size:13px;margin:9px 0}",
+    "#lunyColorDialog .lp-chip{width:42px;height:42px;border-radius:10px;border:1px solid #0002;flex:none}",
+    "#lunyColorDialog input[type=text]{display:block;min-width:0;flex:1;border:1px solid #b8cac5;color:#163f37;font:16px monospace;border-radius:10px;background:#fff;height:44px;padding:8px;margin:0}",
+    "#lunyColorDialog .lp-flex+.lp-flex{margin-top:14px}"
+  ].join("\n");
+  document.head.appendChild(css);
+  function hex(rgb){return "#"+rgb.slice(0,3).map(function(v){return ("0"+v.toString(16)).slice(-2);}).join("").toUpperCase();}
+  function openPicker(field,name,sampling,origin){
+    if(byId("lunyColorDialog"))return;
+    var box=document.createElement("dialog");
+    box.id="lunyColorDialog";
+    box.setAttribute("role","dialog");
+    box.setAttribute("aria-modal","true");
+    box.setAttribute("aria-labelledby","lp-heading");
+    box.innerHTML='<strong id="lp-heading"></strong>'+
+      '<div class="lp-flex" style="margin-top:12px"><button type="button">從圖取色</button><button type="button">調色盤</button></div>'+
+      '<div class="lp-pad"><canvas aria-label="點選或拖曳取色"></canvas><span class="lp-point" hidden></span></div>'+
+      '<input type="range" min="0" max="360" value="0" aria-label="色相" hidden>'+
+      '<div class="lp-help" role="status"></div>'+
+      '<div class="lp-flex"><span class="lp-chip"></span><label for="lp-code">色碼</label><input type="text" id="lp-code" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#FFFFFF"></div>'+
+      '<div class="lp-flex"><button type="button">取消</button><button class="lp-apply" type="button">套用</button></div>';
+    document.body.appendChild(box);
+    byId("lp-heading").textContent="選擇"+name;
+    var buttons=box.querySelectorAll("button"),canvas=box.querySelector("canvas");
+    var ctx=canvas.getContext("2d",{willReadFrequently:true});
+    var hue=box.querySelector("input[type=range]"),code=byId("lp-code"),point=box.querySelector(".lp-point");
+    var chip=box.querySelector(".lp-chip"),help=box.querySelector(".lp-help");
+    var src=byId("imgFile"),file=src&&src.files&&src.files[0],url="",token=0,closed=false;
+    var current=field.value,prevOverflow=document.body.style.overflow;
+    var sat=1,light=1,ready=false,dragging=false;
+    var nativeDialog=typeof box.showModal==="function";
+    function close(){
+      if(closed)return;
+      closed=true;
+      token++;
+      release();
+      document.removeEventListener("keydown",escape,true);
+      if(nativeDialog)box.close();
+      box.remove();
+      document.body.style.overflow=prevOverflow;
+      if(origin.isConnected)origin.focus({preventScroll:true});
+      canvas.width=canvas.height=1;
+    }
+    function escape(e){if(e.key==="Escape"){e.preventDefault();close();}}
+    function release(){if(url){URL.revokeObjectURL(url);url="";}}
+    function select(value){
+      current=value.toUpperCase();
+      code.value=current;
+      chip.style.backgroundColor=current;
+      buttons[3].disabled=false;
+      code.removeAttribute("aria-invalid");
+    }
+    function fromHex(){
+      var n=parseInt(current.slice(1),16),r=(n>>16)/255,g=(n>>8&255)/255,b=(n&255)/255;
+      var v=Math.max(r,g,b),d=v-Math.min(r,g,b);
+      sat=v?d/v:0;light=v;
+      if(d)hue.value=String(Math.round((60*(v===r?(g-b)/d:v===g?2+(b-r)/d:4+(r-g)/d)+360)%360));
+    }
+    function marker(x,y){
+      point.hidden=false;
+      point.style.left=(x*100)+"%";
+      point.style.top=(y*100)+"%";
+    }
+    function palette(){
+      canvas.width=720;canvas.height=390;
+      var a=ctx.createLinearGradient(0,0,canvas.width,0);
+      a.addColorStop(0,"#fff");a.addColorStop(1,"hsl("+hue.value+",100%,50%)");
+      ctx.fillStyle=a;ctx.fillRect(0,0,canvas.width,canvas.height);
+      var b=ctx.createLinearGradient(0,0,0,canvas.height);
+      b.addColorStop(0,"rgba(0,0,0,0)");b.addColorStop(1,"black");
+      ctx.fillStyle=b;ctx.fillRect(0,0,canvas.width,canvas.height);
+      marker(sat,1-light);
+      ready=true;
+    }
+    function drawPicture(image,caption){
+      var w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
+      if(!(w&&h))throw new Error("empty image");
+      var ratio=Math.min(1,1600/Math.max(w,h));
+      canvas.width=Math.max(1,Math.round(w*ratio));
+      canvas.height=Math.max(1,Math.round(h*ratio));
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      help.textContent=caption+"，輕點或拖曳選取顏色。";
+      ready=true;
+    }
+    function preview(){
+      try{drawPicture(window.LUNY_renderCleanPreviewCanvas(),"目前預覽");}
+      catch(e){help.textContent="目前無法讀取圖片，請改用調色盤或輸入色碼。";}
+    }
+    function show(sample){
+      sampling=sample;
+      release();
+      var id=++token;
+      ready=dragging=false;
+      buttons[0].setAttribute("aria-pressed",String(sample));
+      buttons[1].setAttribute("aria-pressed",String(!sample));
+      hue.hidden=sample;point.hidden=true;
+      if(!sample){
+        help.textContent="滑動色相條，再點選上方色盤調整深淺。";
+        fromHex();palette();return;
+      }
+      canvas.width=canvas.height=1;
+      if(!file){help.textContent="請先上傳圖片，或切換至調色盤。";return;}
+      if(!/^image\/(png|jpe?g|webp)$/i.test(file.type)){preview();return;}
+      help.textContent="正在準備原圖…";
+      var image=new Image();
+      image.onload=function(){
+        if(id!==token)return;
+        try{drawPicture(image,"上傳原圖");}catch(e){preview();}
+        release();
+      };
+      image.onerror=function(){if(id===token){release();preview();}};
+      try{url=URL.createObjectURL(file);image.src=url;}catch(e){preview();}
+    }
+    function sampleAt(x,y){
+      if(!ready)return;
+      x=Math.min(1,Math.max(0,x));y=Math.min(1,Math.max(0,y));
+      var p;
+      try{p=ctx.getImageData(Math.min(canvas.width-1,Math.floor(x*canvas.width)),Math.min(canvas.height-1,Math.floor(y*canvas.height)),1,1).data;}
+      catch(e){help.textContent="無法讀取這張圖片，請改用調色盤或輸入色碼。";return;}
+      if(!p[3]){help.textContent="這裡是透明區，請選有顏色的位置。";return;}
+      if(!sampling){sat=x;light=1-y;}
+      marker(x,y);
+      select(hex([p[0],p[1],p[2]]));
+      help.textContent="已選 "+current+"，按「套用」更新"+name+"。";
+    }
+    function pick(e){
+      var rect=canvas.getBoundingClientRect(),p=e.touches?e.touches[0]:e;
+      if(!p||!rect.width||!rect.height)return;
+      if(e.cancelable)e.preventDefault();
+      sampleAt((p.clientX-rect.left)/rect.width,(p.clientY-rect.top)/rect.height);
+    }
+    if(window.PointerEvent){
+      canvas.onpointerdown=function(e){
+        if(!e.isPrimary||e.button!==0)return;
+        dragging=true;
+        try{canvas.setPointerCapture(e.pointerId);}catch(err){}
+        pick(e);
+      };
+      canvas.onpointermove=function(e){if(dragging&&e.isPrimary)pick(e);};
+      canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=function(){dragging=false;};
+    }else{
+      canvas.addEventListener("touchstart",pick,{passive:false});
+      canvas.addEventListener("touchmove",pick,{passive:false});
+      canvas.onclick=pick;
+    }
+    hue.oninput=function(){if(!sat||!light){sat=1;light=1;}palette();sampleAt(sat,1-light);};
+    code.oninput=function(){
+      var s=code.value.trim().replace(/^#/,"");
+      var valid=/^[a-f0-9]{6}$/i.test(s);
+      buttons[3].disabled=!valid;
+      code.setAttribute("aria-invalid",String(!valid));
+      if(!valid){help.textContent="請輸入 6 碼色碼，例如 #126854。";return;}
+      current="#"+s.toUpperCase();chip.style.backgroundColor=current;
+      help.textContent="按「套用」更新"+name+"。";
+      if(!sampling){fromHex();palette();}else point.hidden=true;
+    };
+    buttons[0].onclick=function(){show(true);};
+    buttons[1].onclick=function(){show(false);};
+    buttons[2].onclick=close;
+    buttons[3].onclick=function(){
+      if(buttons[3].disabled||closed)return;
+      close();
+      if(!field.isConnected||(src&&src.files&&src.files[0]!==file))return;
+      field.value=current;
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      field.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    box.oncancel=function(e){e.preventDefault();close();};
+    document.addEventListener("keydown",escape,true);
+    document.body.style.overflow="hidden";
+    if(nativeDialog)box.showModal();
+    else{box.setAttribute("open","");box.style.display="block";buttons[0].focus();}
+    select(/^#[\da-f]{6}$/i.test(current)?current:"#ffffff");
+    show(sampling);
+  }
+  function bind(){
+    var body=byId("lunyColorToolBody");
+    if(!body)return false;
+    return ["Edge","Bg"].every(function(key){
+      var id="luny"+key+"Color",input=byId(id+"Palette"),reset=byId(id+"Reset"),swatch=byId(id+"Swatch");
+      if(!input||!reset||!swatch)return false;
+      if(byId(id+"Pick"))return true;
+      var name=key==="Edge"?"邊緣色":"背景色",label=input.closest("label");
+      if(!label||label.parentNode!==body)return false;
+      var row=document.createElement("div"),pick=document.createElement("button");
+      row.className="lp-row";pick.type="button";pick.id=id+"Pick";pick.className="lp-sample";
+      pick.setAttribute("aria-label",name+"從圖取色");
+      pick.innerHTML='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M15 5l2.5-2.5a2.8 2.8 0 0 1 4 4L19 9l1 1-2 2-6-6 2-2zM13 7 4 16l-1 5 5-1 9-9"/></svg>從圖取色';
+      body.insertBefore(row,label);
+      [label,reset,swatch,pick].forEach(function(el){row.appendChild(el);});
+      pick.onclick=function(e){e.preventDefault();openPicker(input,name,true,pick);};
+      label.addEventListener("click",function(e){e.preventDefault();openPicker(input,name,false,input);},true);
+      input.setAttribute("aria-haspopup","dialog");
+      return true;
+    });
+  }
+  // Rebuild the visible simulation after an edit, including the editor's reset controls.
+  var refreshId=0;
+  function afterEdit(event){
+    if(!/^luny(Edge|Bg)Color(Palette|Reset)$/.test(event.target.id||""))return;
+    window.clearTimeout(refreshId);
+    refreshId=window.setTimeout(function(){
+      var mode=document.documentElement.getAttribute("data-luny-preview-tab");
+      if(mode!=="application"&&mode!=="material")return;
+      var tab=document.querySelector('#lunyFinishedPreviewSwitch [data-preview-mode="'+mode+'"]');
+      if(tab&&!tab.disabled)tab.click();
+    },140);
+  }
+  document.addEventListener("change",afterEdit);
+  document.addEventListener("click",function(e){if(/ColorReset$/.test(e.target.id||""))afterEdit(e);},true);
+  if(!bind()){
+    var observer=new MutationObserver(function(){if(bind())observer.disconnect();});
+    observer.observe(document.documentElement,{childList:true,subtree:true});
+    window.setTimeout(function(){observer.disconnect();},30000);
   }
 })();
